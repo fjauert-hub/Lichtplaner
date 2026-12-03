@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Lichtplaner">
+<meta name="theme-color" content="#0b0f1a">
+<title>Lichtplaner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <button id="placeBtn" aria-label="Ort wählen">
+    <span class="pin">📍</span>
+    <span class="names"><span id="placeName">Ort wählen</span><small id="placeSub"></small></span>
+    <span class="chev">▾</span>
+  </button>
+  <button id="refreshBtn" aria-label="Wetter aktualisieren">↻</button>
+</header>
+
+<main>
+  <section id="tab-forecast" class="tab active"></section>
+  <section id="tab-map" class="tab"><div id="map"></div></section>
+  <section id="tab-sun" class="tab"></section>
+</main>
+
+<div id="timebar" hidden>
+  <div class="row">
+    <button class="icon" id="dayPrev" aria-label="Vorheriger Tag">‹</button>
+    <input type="date" id="dayInput">
+    <button class="icon" id="dayNext" aria-label="Nächster Tag">›</button>
+    <div class="clock" id="clock">12:00</div>
+    <button class="pill" id="nowBtn">Jetzt</button>
+  </div>
+  <input type="range" id="timeSlider" min="0" max="1440" step="1" value="720">
+</div>
+
+<nav id="tabbar">
+  <button data-tab="forecast" class="active"><span>🌤️</span>Vorhersage</button>
+  <button data-tab="map"><span>🗺️</span>Karte</button>
+  <button data-tab="sun"><span>🌅</span>Sonne &amp; Mond</button>
+</nav>
+
+<div id="sheet" hidden>
+  <div class="backdrop"></div>
+  <div class="panel">
+    <div class="grab"></div>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+
+<script src="vendor/leaflet.js"></script>
+<script src="astro.js"></script>
+<script src="tz.js"></script>
+<script src="weather.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
