@@ -119,3 +119,17 @@ input[type=search], input[type=text] { width: 100%; padding: 11px 12px; border-r
 .pinmark { font-size: 30px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.7)); transform: translate(-50%, -100%); position: absolute; }
 .layerbtn { position: absolute; top: 10px; right: 10px; z-index: 900; background: rgba(21,27,43,.92); border-radius: 12px; padding: 6px 12px; font-size: 14px; }
 .legendbox { position: absolute; left: 10px; top: 10px; z-index: 900; background: rgba(21,27,43,.85); border-radius: 10px; padding: 6px 9px; font-size: 11px; line-height: 1.5; }
+
+.layerbtn.radarbtn { top: 56px; }
+.layerbtn.radarbtn.on { background: var(--accent); color: #1a1205; font-weight: 600; }
+.radarbar { position: absolute; left: 10px; right: 10px; bottom: 40px; z-index: 900; background: rgba(21,27,43,.94);
+  border-radius: 14px; padding: 8px 10px; }
+.radarbar[hidden] { display: none; }
+.radarbar .seg { display: flex; gap: 6px; margin-bottom: 6px; }
+.radarbar .seg button { flex: 1; padding: 6px 0; border-radius: 9px; background: var(--card2); font-size: 14px; }
+.radarbar .seg button.on { background: var(--accent); color: #1a1205; font-weight: 600; }
+.radarbar .line { display: flex; align-items: center; gap: 8px; }
+.radarbar .play { width: 36px; height: 32px; border-radius: 8px; background: var(--card2); font-size: 16px; }
+.radarbar .rt { min-width: 92px; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 14px; }
+.radarbar .rs { flex: 1; margin: 0; height: 24px; }
+.radarbar .rl { font-size: 11px; color: var(--muted); margin-top: 2px; }

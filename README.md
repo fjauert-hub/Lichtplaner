@@ -16,11 +16,12 @@ Adresse in **Safari** öffnen → Teilen-Symbol → **„Zum Home-Bildschirm“*
 ## Bedienung
 - **Vorhersage:** 10 Tage mit Bewertung (0–100) für Sonnenaufgang, Sonnenuntergang und Sterne. Antippen öffnet Details mit Wolkenschichten, Regen, Wind, Sicht und Stundenübersicht.
 - **Karte:** Tippen setzt den Ort. Linien zeigen Aufgang/Untergang (orange/rot), Sonne und Mond zur gewählten Uhrzeit und Mondauf-/-untergang. Unten Datum und Uhrzeit verschieben, „Satellit“ wechselt die Kartenansicht.
+- **Radar (Karte → „Radar“):** Regenradar und Wolken (Satellit) vom Deutschen Wetterdienst, mit Zeitraffer der letzten Stunde. Abdeckung: vor allem Deutschland und Umgebung.
 - **Sonne & Mond:** Kompass, Tagesverlauf (ziehen), Goldene/Blaue Stunde, Dämmerungen, Mondphase, nächster Voll-/Neumond, Foto-Hinweise.
 - **Ort (oben):** Suche, „Mein Standort“, Orte speichern.
 
 ## Datenquellen
-Wetter: Open-Meteo (ohne Konto, nicht-kommerziell). Karten: OpenStreetMap / Esri. Ortsnamen: Nominatim. Sonne und Mond werden auf dem Gerät berechnet (auch offline).
+Radar/Satellit: Deutscher Wetterdienst (GeoNutzV, Quellenangabe in der Karte). Wetter: Open-Meteo (ohne Konto, nicht-kommerziell). Karten: OpenStreetMap / Esri. Ortsnamen: Nominatim. Sonne und Mond werden auf dem Gerät berechnet (auch offline).
 Beim Benutzen werden die Koordinaten an diese Dienste gesendet.
 
 ## Wie die Bewertung entsteht
