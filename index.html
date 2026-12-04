@@ -5,9 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Lichtplaner">
-<meta name="theme-color" content="#0b0f1a">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="format-detection" content="telephone=no">
 <title>Lichtplaner</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -17,48 +20,52 @@
 </head>
 <body>
 <header id="top">
-  <button id="placeBtn" aria-label="Ort wählen">
-    <span class="pin">📍</span>
-    <span class="names"><span id="placeName">Ort wählen</span><small id="placeSub"></small></span>
-    <span class="chev">▾</span>
+  <button id="placeBtn" aria-label="Ort wählen" aria-haspopup="dialog">
+    <span class="names">
+      <span class="place-line"><span id="placeName">Ort wählen</span><span class="chev" data-icon="chevDown"></span></span>
+      <small id="placeSub"></small>
+    </span>
   </button>
-  <button id="refreshBtn" aria-label="Wetter aktualisieren">↻</button>
+  <button id="refreshBtn" class="glass-btn" aria-label="Wetter aktualisieren" data-icon="refresh"></button>
 </header>
 
 <main>
-  <section id="tab-forecast" class="tab active"></section>
-  <section id="tab-map" class="tab"><div id="map"></div></section>
-  <section id="tab-sun" class="tab"></section>
+  <section id="tab-forecast" class="tab active" aria-label="Vorhersage"></section>
+  <section id="tab-map" class="tab" aria-label="Karte"><div id="map"></div></section>
+  <section id="tab-sun" class="tab" aria-label="Sonne und Mond"></section>
 </main>
 
 <div id="timebar" hidden>
-  <div class="row">
-    <button class="icon" id="dayPrev" aria-label="Vorheriger Tag">‹</button>
-    <input type="date" id="dayInput">
-    <button class="icon" id="dayNext" aria-label="Nächster Tag">›</button>
-    <div class="clock" id="clock">12:00</div>
-    <button class="pill" id="nowBtn">Jetzt</button>
+  <div class="tb-row">
+    <div class="datepick">
+      <button class="step" id="dayPrev" aria-label="Vorheriger Tag" data-icon="chevLeft"></button>
+      <label class="datefield">
+        <span id="dayLabel"></span>
+        <input type="date" id="dayInput" aria-label="Datum">
+      </label>
+      <button class="step" id="dayNext" aria-label="Nächster Tag" data-icon="chevRight"></button>
+    </div>
+    <div class="clock" id="clock" aria-live="polite">12:00</div>
+    <button class="tinted" id="nowBtn">Jetzt</button>
   </div>
-  <input type="range" id="timeSlider" min="0" max="1440" step="1" value="720">
+  <input type="range" id="timeSlider" class="slider" min="0" max="1440" step="1" value="720" aria-label="Uhrzeit">
 </div>
 
-<nav id="tabbar">
-  <button data-tab="forecast" class="active"><span>🌤️</span>Vorhersage</button>
-  <button data-tab="map"><span>🗺️</span>Karte</button>
-  <button data-tab="sun"><span>🌅</span>Sonne &amp; Mond</button>
+<nav id="tabbar" aria-label="Bereiche">
+  <button data-tab="forecast" class="active"><span data-icon="cloudSun"></span>Vorhersage</button>
+  <button data-tab="map"><span data-icon="map"></span>Karte</button>
+  <button data-tab="sun"><span data-icon="sunHorizon"></span>Sonne &amp; Mond</button>
 </nav>
 
-<div id="sheet" hidden>
+<div id="sheet" hidden role="dialog" aria-modal="true">
   <div class="backdrop"></div>
-  <div class="panel">
-    <div class="grab"></div>
-    <div id="sheetBody"></div>
-  </div>
+  <div class="panel"><div id="sheetBody"></div></div>
 </div>
 
-<div id="toast" hidden></div>
+<div id="toast" hidden role="status" aria-live="polite"></div>
 
 <script src="vendor/leaflet.js"></script>
+<script src="icons.js"></script>
 <script src="astro.js"></script>
 <script src="tz.js"></script>
 <script src="weather.js"></script>

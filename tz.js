@@ -40,9 +40,17 @@ const TZ = (() => {
     return t.getUTCFullYear() + '-' + String(t.getUTCMonth() + 1).padStart(2, '0') + '-' + String(t.getUTCDate()).padStart(2, '0');
   };
   const minutesOfDay = (date, tz) => { const p = parts(date, tz); return p.hour * 60 + p.minute + p.second / 60; };
-  const time = (date, tz) => date ? new Intl.DateTimeFormat('de-DE', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date) : '—';
-  const dateLong = (date, tz) => new Intl.DateTimeFormat('de-DE', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' }).format(date);
-  const dateShort = (date, tz) => new Intl.DateTimeFormat('de-DE', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short' }).format(date);
-  const dateTime = (date, tz) => new Intl.DateTimeFormat('de-DE', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date);
-  return { parts, offset, zoned, dayKey, startOfDay, addDays, minutesOfDay, time, dateLong, dateShort, dateTime };
+  /* Formatierer sind teuer: pro Zeitzone und Format nur einmal anlegen */
+  const fmts = {};
+  const fmt = (kind, tz, opts) => {
+    const k = kind + '|' + tz;
+    return fmts[k] || (fmts[k] = new Intl.DateTimeFormat('de-DE', Object.assign({ timeZone: tz }, opts)));
+  };
+  const time = (date, tz) => date ? fmt('t', tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date) : '—';
+  const dateLong = (date, tz) => fmt('l', tz, { weekday: 'long', day: 'numeric', month: 'long' }).format(date);
+  const dateShort = (date, tz) => fmt('s', tz, { weekday: 'short', day: 'numeric', month: 'short' }).format(date);
+  const dateDay = (date, tz) => fmt('d', tz, { day: 'numeric', month: 'short' }).format(date);
+  const weekday = (date, tz) => fmt('w', tz, { weekday: 'long' }).format(date);
+  const dateTime = (date, tz) => fmt('dt', tz, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date);
+  return { parts, offset, zoned, dayKey, startOfDay, addDays, minutesOfDay, time, dateLong, dateShort, dateDay, weekday, dateTime };
 })();

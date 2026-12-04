@@ -89,7 +89,7 @@ const Weather = (() => {
     else if (Math.max(s.mid, s.high) >= 25 && Math.max(s.mid, s.high) <= 75 && s.low < 30) hints.push('Mittel-/Hochwolken: gute Chance auf Farben');
     if (s.total < 10 && !hints.length) hints.push('Klarer Himmel: sauberes Licht, wenig Wolkenfarbe');
     if (s.total > 85 && s.low <= 60 && s.pop <= 50) hints.push('Geschlossene Wolkendecke: flaches Licht');
-    if (s.vis < 4000) hints.push('Dunst oder Nebel (Sicht ' + (s.vis / 1000).toFixed(1) + ' km)');
+    if (s.vis < 4000) hints.push('Dunst oder Nebel (Sicht ' + (s.vis / 1000).toFixed(1).replace('.', ',') + ' km)');
     return { score, label: label(score), level: level(score), hints: hints.slice(0, 2), s };
   }
 

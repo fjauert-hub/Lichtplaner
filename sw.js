@@ -1,6 +1,6 @@
 /* Offline-Hülle: App-Dateien werden zwischengespeichert, Wetter/Karten kommen immer aus dem Netz. */
-const CACHE = 'lichtplaner-v2';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'astro.js', 'tz.js', 'weather.js', 'manifest.webmanifest',
+const CACHE = 'lichtplaner-v3';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'icons.js', 'astro.js', 'tz.js', 'weather.js', 'manifest.webmanifest',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
