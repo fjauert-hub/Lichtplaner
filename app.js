@@ -685,15 +685,47 @@ function drawMoon(canvas, phase) {
 }
 
 /* ---------- Karte ---------- */
+const OFM = 'https://tiles.openfreemap.org/styles/';
+const ML = 'https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.';
+let mlReady = null;
+function loadMapLibre() {
+  const js = src => new Promise((ok, fail) => { const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = fail; document.head.appendChild(el); });
+  if (!mlReady) {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = ML + 'css'; document.head.appendChild(css);
+    mlReady = js(ML + 'js').then(() => js('https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js'));
+  }
+  return mlReady;
+}
 let map = null, rayLayer = null, pinMarker = null, spotLayer = null, tiles = {};
 
 function initMap() {
   if (map) { map.invalidateSize(); updateMap(); return; }
   map = L.map('map', { zoomControl: false, attributionControl: true }).setView([state.lat, state.lon], 12);
   map.attributionControl.setPrefix(false);
-  tiles.osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
-  tiles.sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    { maxZoom: 19, attribution: 'Esri, Maxar, Earthstar Geographics' });
+  /* Vektorkarte im Apple-Stil (OpenFreeMap über MapLibre, kostenlos, ohne Schlüssel), hell/dunkel passend zum iPhone.
+     Fällt auf OpenStreetMap-Kacheln zurück, wenn MapLibre nicht lädt (offline, kein WebGL). */
+  map.createPane('basePane').style.zIndex = 150;
+  const darkQ = matchMedia('(prefers-color-scheme: dark)');
+  tiles.osm = L.layerGroup();
+  let gl = null;
+  const setBase = () => {
+    tiles.osm.clearLayers();
+    if (window.L && L.maplibreGL) {
+      gl = L.maplibreGL({ style: OFM + (darkQ.matches ? 'dark' : 'liberty'), pane: 'basePane', interactive: false,
+        attribution: '© OpenFreeMap · © OpenMapTiles · © OpenStreetMap' });
+      tiles.osm.addLayer(gl);
+    } else {
+      tiles.osm.addLayer(L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, pane: 'basePane', attribution: '© OpenStreetMap' }));
+    }
+  };
+  loadMapLibre().then(setBase, setBase);
+  darkQ.addEventListener('change', setBase);
+  tiles.sat = L.layerGroup([
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 19, pane: 'basePane', attribution: 'Esri, Maxar, Earthstar Geographics' }),
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 19, pane: 'basePane' })
+  ]);
   tiles[state.mapKind].addTo(map);
   rayLayer = L.layerGroup().addTo(map);
   spotLayer = L.layerGroup().addTo(map);
@@ -712,7 +744,7 @@ function initMap() {
   $('#layerBtn').onclick = () => {
     tiles[state.mapKind].remove();
     state.mapKind = state.mapKind === 'osm' ? 'sat' : 'osm';
-    tiles[state.mapKind].addTo(map).bringToBack();
+    tiles[state.mapKind].addTo(map);
     const sat = state.mapKind === 'sat';
     $('#layerBtn').innerHTML = ic(sat ? 'map' : 'globe');
     $('#layerBtn').setAttribute('aria-label', sat ? 'Kartenansicht' : 'Satellitenansicht');
