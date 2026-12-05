@@ -77,7 +77,10 @@ function setToNow() {
 }
 setToNow();
 
-function instant() { return new Date(TZ.startOfDay(state.dayKey, state.tz).valueOf() + state.minutes * MIN); }
+function instant() {
+  const [y, m, d] = state.dayKey.split('-').map(Number);
+  return TZ.zoned(y, m, d, 0, state.minutes, state.tz);   /* Wanduhrzeit, auch an Tagen mit Zeitumstellung */
+}
 
 /* ---------- Tagesdaten (Sonne/Mond) ---------- */
 function getDay(key) {
@@ -270,7 +273,8 @@ function renderForecast() {
     let best = null;
     days.forEach((d, i) => {
       for (const kind of ['rise', 'set']) {
-        const sc = scores[i][kind];
+        const sc = scores[i][kind], at = d.sun[kind === 'rise' ? 'sunrise' : 'sunset'];
+        if (!at || at.valueOf() < Date.now() - 20 * MIN) continue;   /* schon vorbei */
         if (sc && (!best || sc.score > best.sc.score)) best = { sc, d, kind, i };
       }
     });
@@ -1129,6 +1133,12 @@ darkMQ.addEventListener('change', () => {
   const hc = $('#hourly');
   if (hc && sheetOpen()) { const key = $('#toSun') && $('#toSun').dataset.day; if (key) drawHourly(hc, getDay(key)); }
 });
+setInterval(() => {
+  if (state.userTime || document.hidden) return;
+  const key = state.dayKey;
+  setToNow();
+  if (state.dayKey !== key) { renderForecast(); onDayChange(); } else onTimeChange();
+}, 60000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (state.weather && Date.now() - state.weather.fetched > HOUR) loadWeather(true);
