@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0c1438"/>
+      <stop offset="0.32" stop-color="#2a2466"/>
+      <stop offset="0.55" stop-color="#7a3a7c"/>
+      <stop offset="0.72" stop-color="#e0607a"/>
+      <stop offset="0.84" stop-color="#ffa25a"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="512" cy="700" r="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffd27a" stop-opacity="0.95"/>
+      <stop offset="0.35" stop-color="#ff9a52" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ff6a6a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.35" r="0.65">
+      <stop offset="0" stop-color="#fffbe8"/>
+      <stop offset="0.45" stop-color="#ffe08a"/>
+      <stop offset="1" stop-color="#ffab2e"/>
+    </radialGradient>
+    <linearGradient id="hill1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a2452"/>
+      <stop offset="1" stop-color="#1a1236"/>
+    </linearGradient>
+    <linearGradient id="hill2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1e1540"/>
+      <stop offset="1" stop-color="#0b0820"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.07"/>
+      <stop offset="0.4" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#sky)"/>
+  <!-- Sterne -->
+  <g fill="#fff">
+    <circle cx="214" cy="190" r="7" opacity="0.9"/>
+    <circle cx="338" cy="120" r="4.5" opacity="0.7"/>
+    <circle cx="770" cy="168" r="6" opacity="0.85"/>
+    <circle cx="862" cy="276" r="4" opacity="0.6"/>
+    <circle cx="610" cy="96" r="3.5" opacity="0.55"/>
+    <circle cx="140" cy="330" r="3.5" opacity="0.5"/>
+  </g>
+  <rect width="1024" height="1024" fill="url(#halo)"/>
+  <!-- Sonne, halb hinter dem Horizont -->
+  <circle cx="512" cy="700" r="196" fill="url(#sun)"/>
+  <!-- Hügel -->
+  <path d="M0 742 C 170 676, 330 690, 470 744 C 600 794, 760 720, 1024 690 L1024 1024 L0 1024 Z" fill="url(#hill1)"/>
+  <path d="M0 846 C 210 770, 420 800, 600 850 C 760 894, 900 840, 1024 812 L1024 1024 L0 1024 Z" fill="url(#hill2)"/>
+  <!-- Lichtkante oben wie bei Glas -->
+  <rect width="1024" height="1024" fill="url(#shine)"/>
+</svg>
