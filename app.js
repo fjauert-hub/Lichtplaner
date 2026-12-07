@@ -64,10 +64,11 @@ const browserTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().
 const state = {
   lat: savedLoc.lat, lon: savedLoc.lon, name: savedLoc.name,
   tz: browserTz, dayKey: '', minutes: 720, userTime: false,
-  weather: null, weatherError: '', spots: store.get('lp.spots', []),
+  weather: null, weatherError: '', spots: store.get('lp.spots', []), air: null, kp: null,
   tab: 'forecast', mapKind: 'osm'
 };
 const dayCache = new Map();
+const mwCache = new Map();
 
 function nowMinutes() { return Math.round(TZ.minutesOfDay(new Date(), state.tz)); }
 function setToNow() {
@@ -114,8 +115,8 @@ function azText(date, kind) {
 function setLocation(lat, lon, name, fromGeo) {
   state.lat = lat; state.lon = lon;
   state.name = name || (lat.toFixed(3) + '°, ' + lon.toFixed(3) + '°');
-  state.weather = null; state.weatherError = '';
-  dayCache.clear();
+  state.weather = null; state.weatherError = ''; state.air = null;
+  dayCache.clear(); mwCache.clear();
   store.set('lp.loc', { lat, lon, name: state.name });
   renderAll();
   if (!name) reverseName(lat, lon);
@@ -144,10 +145,12 @@ const near = (c, lat, lon) => c && Math.abs(c.lat - lat) < 0.02 && Math.abs(c.lo
 
 async function loadWeather(force) {
   const cached = store.get('lp.wx', null);
-  if (!force && near(cached, state.lat, state.lon) && Date.now() - cached.w.fetched < 6 * HOUR) {
+  if (!force && near(cached, state.lat, state.lon) && cached.w.v === Weather.VERSION && Date.now() - cached.w.fetched < 6 * HOUR) {
     applyWeather(cached.w);
+    loadExtras(false);
     return;
   }
+  loadExtras(force);
   const btn = $('#refreshBtn');
   btn.classList.add('spin');
   const lat = state.lat, lon = state.lon;
@@ -179,6 +182,22 @@ function applyWeather(w) {
     if (!state.userTime) setToNow();
   }
   renderAll();
+}
+
+/* Aerosole/Saharastaub (ortsabhängig) und Kp-Index (weltweit) laden, ohne die Vorhersage aufzuhalten */
+function loadExtras(force) {
+  const lat = state.lat, lon = state.lon;
+  const ca = store.get('lp.air', null);
+  if (!force && near(ca, lat, lon) && Date.now() - ca.a.fetched < 6 * HOUR) state.air = ca.a;
+  else {
+    Weather.fetchAir(lat, lon).then(a => {
+      if (lat !== state.lat || lon !== state.lon) return;
+      store.set('lp.air', { lat, lon, a }); state.air = a; renderForecast();
+    }).catch(() => { if (near(ca, lat, lon) && lat === state.lat && lon === state.lon) { state.air = ca.a; renderForecast(); } });
+  }
+  const ck = store.get('lp.kp', null);
+  if (!force && ck && Date.now() - ck.fetched < 3 * HOUR) state.kp = ck;
+  else Weather.fetchKp().then(k => { store.set('lp.kp', k); state.kp = k; renderForecast(); }).catch(() => { if (ck) { state.kp = ck; renderForecast(); } });
 }
 
 /* ---------- Kopf ---------- */
@@ -222,9 +241,9 @@ function scoresFor(d) {
   if (!w) return {};
   const out = {};
   const s = d.sun;
-  if (s.sunrise) out.rise = Weather.lightScore(w, s.sunrise.valueOf() - 25 * MIN, s.sunrise.valueOf() + 45 * MIN);
+  if (s.sunrise) out.rise = Weather.lightScore(w, s.sunrise.valueOf() - 25 * MIN, s.sunrise.valueOf() + 45 * MIN, state.air);
   if (s.sunset) {
-    out.set = Weather.lightScore(w, s.sunset.valueOf() - 45 * MIN, s.sunset.valueOf() + 25 * MIN);
+    out.set = Weather.lightScore(w, s.sunset.valueOf() - 45 * MIN, s.sunset.valueOf() + 25 * MIN, state.air);
     const t0 = s.sunset.valueOf() + 90 * MIN, t1 = t0 + 4 * HOUR;
     const mid = new Date((t0 + t1) / 2);
     const mp = Astro.moonPosition(mid, state.lat, state.lon);
@@ -233,8 +252,8 @@ function scoresFor(d) {
   return out;
 }
 
-/* Wolken-Leiste: oben Bewölkung (blau = klar, grau = bedeckt), unten Regenrisiko, Nacht abgedunkelt */
-function stripSvg(d) {
+/* Wolken-Leiste: Bewölkung pro Stunde (blau = klar, grau = bedeckt), darunter Regenrisiko, Nacht abgedunkelt */
+function stripSvg(d, showNow) {
   const w = state.weather;
   if (!w) return '';
   let r = '';
@@ -242,9 +261,9 @@ function stripSvg(d) {
     const ms = d.start.valueOf() + (h + 0.5) * HOUR;
     const c = Weather.at(w, 'cloud_cover', ms);
     const p = Weather.at(w, 'precipitation_probability', ms) || 0;
-    const v = c == null ? 0 : c / 100;
-    const col = 'rgb(' + Math.round(58 + v * 100) + ',' + Math.round(132 + v * 30) + ',' + Math.round(222 - v * 46) + ')';
-    r += '<rect x="' + h * 10 + '" y="0" width="10.2" height="22" fill="' + col + '"/>';
+    const v = c == null ? null : c / 100;
+    const col = v == null ? '#8e8e93' : 'rgb(' + Math.round(58 + v * 100) + ',' + Math.round(132 + v * 30) + ',' + Math.round(222 - v * 46) + ')';
+    r += '<rect x="' + h * 10 + '" y="0" width="10.2" height="22" fill="' + col + '"' + (v == null ? ' opacity="0.35"' : '') + '/>';
     r += '<rect x="' + h * 10 + '" y="24" width="10.2" height="6" fill="#0A84FF" opacity="' + (0.12 + 0.88 * p / 100).toFixed(2) + '"/>';
   }
   const x = date => date ? ((date.valueOf() - d.start.valueOf()) / HOUR * 10) : null;
@@ -253,8 +272,239 @@ function stripSvg(d) {
   if (xs != null) r += '<rect x="' + Math.min(240, xs) + '" y="0" width="' + Math.max(0, 240 - xs) + '" height="22" fill="#000" opacity="0.5"/>';
   if (xr != null) r += '<rect x="' + (xr - 0.8) + '" y="0" width="1.6" height="30" fill="' + COL.rise + '"/>';
   if (xs != null) r += '<rect x="' + (xs - 0.8) + '" y="0" width="1.6" height="30" fill="' + COL.set + '"/>';
-  return '<svg class="strip" viewBox="0 0 240 30" preserveAspectRatio="none" aria-hidden="true">' + r + '</svg>' +
-    '<div class="axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>';
+  if (showNow) { const xn = x(new Date()); if (xn > 0 && xn < 240) r += '<rect x="' + (xn - 1.2) + '" y="-1" width="2.4" height="24" rx="1" fill="#fff" stroke="rgba(0,0,0,.35)" stroke-width="0.6"/>'; }
+  return '<svg class="strip" viewBox="0 0 240 30" preserveAspectRatio="none" aria-hidden="true">' + r + '</svg>';
+}
+
+/* Wert der Stunde (Codes wie Wettersymbole nicht mitteln) */
+function hourVal(w, key, ms) {
+  const s = w && w.series[key];
+  if (!s) return null;
+  const i = Math.round((ms - w.times[0]) / HOUR);
+  return i >= 0 && i < s.length ? s[i] : null;
+}
+function lightPhase(ms) {
+  const a = Astro.sunPosition(new Date(ms), state.lat, state.lon).altitude;
+  return a > 6 ? 'day' : a > -4 ? 'golden' : a > -8 ? 'blue' : 'night';
+}
+const fmtKm = m => m >= 20000 ? 'über 20 km' : m >= 10000 ? Math.round(m / 1000) + ' km' : (m / 1000).toFixed(1).replace('.', ',') + ' km';
+const pct = v => Math.round(v) + ' %';
+const capsule = (v, c) => '<div class="capsule"><i style="width:' + Math.max(0, Math.min(100, Math.round(v))) + '%;--c:' + c + '"></i></div>';
+
+/* ---------- Karte „Nächste 24 Stunden“ (wie die Stundenvorhersage in Apple Wetter) ---------- */
+function hourlyCard(days, scores) {
+  const w = state.weather;
+  if (!w) return '';
+  const now = Date.now(), end = now + 24 * HOUR, tz = state.tz;
+  const m = TZ.minutesOfDay(new Date(now), tz);
+  const first = Math.round((now + (60 - (m % 60)) * MIN) / MIN) * MIN;
+  const items = [{ t: now, now: true }];
+  for (let t = first; t < end; t += HOUR) items.push({ t });
+  const evs = [];
+  days.slice(0, 2).forEach((d, i) => {
+    [['rise', d.sun.sunrise], ['set', d.sun.sunset]].forEach(([k, at]) => {
+      if (at && at.valueOf() > now && at.valueOf() < end) { items.push({ t: at.valueOf(), ev: k }); evs.push({ t: at.valueOf(), k, d, i }); }
+    });
+  });
+  items.sort((a, b) => a.t - b.t);
+
+  /* Zusammenfassung in einem Satz: jetzt + nächstes Licht-Ereignis */
+  const cur = Weather.wmo(hourVal(w, 'weather_code', now), lightPhase(now) !== 'night');
+  const temp = Weather.at(w, 'temperature_2m', now);
+  let sum = (cur.text || 'Aktuell') + (temp != null ? ', ' + Math.round(temp) + '°' : '') + '.';
+  const nx = evs[0];
+  if (nx) {
+    const sc = scores[nx.i][nx.k], at = nx.d.sun[nx.k === 'rise' ? 'sunrise' : 'sunset'];
+    sum += ' ' + (nx.k === 'rise' ? 'Sonnenaufgang' : 'Sonnenuntergang') + ' um ' + TZ.time(at, tz) + (sc ? ': ' + sc.label.toLowerCase() + (sc.hints[0] ? ', ' + sc.hints[0].charAt(0).toLowerCase() + sc.hints[0].slice(1) : '') : '') + '.';
+    const g = nx.k === 'set' ? nx.d.sun.goldenEveningStart : nx.d.sun.blueMorningStart;
+    if (g && g.valueOf() > now) sum += ' ' + (nx.k === 'set' ? 'Goldene' : 'Blaue') + ' Stunde ab ' + TZ.time(g, tz) + '.';
+  }
+
+  const cells = items.map(it => {
+    if (it.ev) {
+      return '<div class="hcell ev" style="--c:' + (it.ev === 'rise' ? COL.rise : COL.set) + '"><span class="hh">' + TZ.time(new Date(it.t), tz) + '</span>' +
+        ic(it.ev === 'rise' ? 'sunrise' : 'sunset') + '<span class="hv">' + (it.ev === 'rise' ? 'Aufgang' : 'Unterg.') + '</span><i class="ph ' + lightPhase(it.t) + '"></i></div>';
+    }
+    const ph = lightPhase(it.t), wx = Weather.wmo(hourVal(w, 'weather_code', it.t), ph !== 'night');
+    const T = Weather.at(w, 'temperature_2m', it.t), pop = hourVal(w, 'precipitation_probability', it.t);
+    const hh = it.now ? 'Jetzt' : String(TZ.parts(new Date(it.t), tz).hour).padStart(2, '0');
+    return '<div class="hcell' + (it.now ? ' now' : '') + '"><span class="hh">' + hh + '</span>' +
+      '<span class="wx ' + wx.icon + '">' + ic(wx.icon) + (pop >= 30 ? '<small>' + Math.round(pop / 10) * 10 + ' %</small>' : '') + '</span>' +
+      '<span class="hv">' + (T == null ? '–' : Math.round(T) + '°') + '</span><i class="ph ' + ph + '"></i></div>';
+  }).join('');
+  return '<div class="card hourly"><p class="summary">' + esc(sum) + '</p><div class="hscroll" role="list" aria-label="Nächste 24 Stunden">' + cells + '</div>' +
+    '<div class="legend-dots ph-legend"><span><i class="golden"></i>Goldene Stunde</span><span><i class="blue"></i>Blaue Stunde</span></div></div>';
+}
+
+/* ---------- Kacheln „Licht & Bedingungen“ ---------- */
+/* Grobe Faustregel: Kp, ab dem Polarlicht am Nordhorizont auf Fotos erscheint (Berlin ≈ 6, München ≈ 8) */
+const needKp = () => Math.max(0, Math.min(9, Math.round((64 - Math.abs(Astro.geomagLat(state.lat, state.lon))) / 2)));
+function kpStats() {
+  if (!state.kp || !state.kp.list.length) return null;
+  const now = Date.now(), list = state.kp.list;
+  const win = (a, b) => list.filter(r => r.t + 3 * HOUR > a && r.t < b);
+  const max = arr => arr.reduce((m, r) => Math.max(m, r.kp), 0);
+  const nowR = list.filter(r => r.t <= now).pop();
+  return { now: nowR ? nowR.kp : null, next24: max(win(now, now + 24 * HOUR)), next72: max(win(now, now + 72 * HOUR)), need: needKp() };
+}
+
+/* Die laufende bzw. nächste Nacht: [Sonnenuntergang, Sonnenaufgang] */
+function nightSpan(days) {
+  const now = Date.now(), d0 = days[0], d1 = days[1];
+  const rise0 = d0.sun.sunrise, set0 = d0.sun.sunset, rise1 = d1.sun.sunrise;
+  if (rise0 && now < rise0.valueOf()) return [now, rise0.valueOf()];
+  const a = set0 ? set0.valueOf() : d0.start.valueOf() + 18 * HOUR, b = rise1 ? rise1.valueOf() : d1.start.valueOf() + 6 * HOUR;
+  return [Math.max(now, a), b];
+}
+
+/* Milchstraße heute Nacht; sonst das nächste Datum, an dem das Zentrum zu sehen ist */
+function milkyWay(days) {
+  const key = [state.lat.toFixed(3), state.lon.toFixed(3), days[0].key, Math.floor(Date.now() / (30 * MIN))].join('|');
+  if (mwCache.has(key)) return mwCache.get(key);
+  const [a, b] = nightSpan(days);
+  const out = { tonight: b > a ? Astro.milkyWayWindow(a, b, state.lat, state.lon) : null, next: null };
+  if (!out.tonight) {
+    for (let k = 1; k <= 366 && !out.next; k++) {
+      const noon = TZ.zoned(...days[0].key.split('-').map(Number), 12, 0, state.tz).valueOf() + k * 24 * HOUR;
+      const st = Astro.sunTimes(new Date(noon), state.lat, state.lon), st2 = Astro.sunTimes(new Date(noon + 24 * HOUR), state.lat, state.lon);
+      if (!st.duskAstro || !st2.dawnAstro) continue;
+      const win = Astro.milkyWayWindow(st.duskAstro.valueOf(), st2.dawnAstro.valueOf(), state.lat, state.lon, 30);
+      if (win) out.next = win;
+    }
+  }
+  mwCache.set(key, out);
+  return out;
+}
+
+function wtile(kind, icon, title, value, vis, text) {
+  return '<button class="wtile" data-tile="' + kind + '"><div class="wt-h">' + ic(icon) + esc(title) + '</div>' +
+    '<div class="wt-v">' + value + '</div>' + (vis ? '<div class="wt-vis">' + vis + '</div>' : '') + '<div class="wt-t">' + text + '</div></button>';
+}
+
+/* Alle Kachel-Werte an einer Stelle berechnet: Kachel und Detail-Sheet nutzen dieselben Zahlen */
+function conditions(days) {
+  const w = state.weather, now = Date.now(), tz = state.tz, d0 = days[0], d1 = days[1];
+  const c = {};
+  /* Licht: jetzt, oder bei Nacht der Mittag des nächsten Tages */
+  const lc = Weather.lightCharacter(w, now);
+  if (lc && lc.key !== 'dark') c.light = { now: true, lc };
+  else {
+    const nd = d0.sun.sunrise && now < d0.sun.sunrise.valueOf() ? d0 : d1;
+    c.light = { now: false, lc: Weather.lightCharacter(w, nd.sun.solarNoon.valueOf()), day: nd, rise: nd.sun.sunrise };
+  }
+  c.cloud = { total: Weather.at(w, 'cloud_cover', now), low: Weather.at(w, 'cloud_cover_low', now), mid: Weather.at(w, 'cloud_cover_mid', now), high: Weather.at(w, 'cloud_cover_high', now) };
+  c.vis = { vis: Weather.at(w, 'visibility', now), aod: Weather.at(state.air, 'aod', now), dust: Weather.at(state.air, 'dust', now) };
+  c.vis.haze = Weather.haze(c.vis.aod);
+  /* Nebel am nächsten Morgen rund um den Sonnenaufgang */
+  const fd = d0.sun.sunrise && now < d0.sun.sunrise.valueOf() + HOUR ? 0 : 1, fday = days[fd];
+  if (fday.sun.sunrise) {
+    const sr = fday.sun.sunrise.valueOf();
+    c.fog = Object.assign({ when: fd === 0 ? 'Heute früh' : 'Morgen früh', day: fday }, Weather.fogChance(w, sr - 90 * MIN, sr + 60 * MIN) || { p: null });
+  } else c.fog = { p: null };
+  const [na, nb] = nightSpan(days);
+  let minSpread = null;
+  for (let t = na; t <= nb; t += HOUR) { const f = Weather.fogAt(w, t); if (f && (minSpread == null || f.spread < minSpread)) minSpread = f.spread; }
+  c.fog.dew = minSpread;
+  c.wind = { v: Weather.at(w, 'wind_speed_10m', now), g: Weather.at(w, 'wind_gusts_10m', now), dir: hourVal(w, 'wind_direction_10m', now) };
+  c.mw = milkyWay(days);
+  if (c.mw.tonight) c.mw.clouds = Weather.avg(w, 'cloud_cover', c.mw.tonight.start.valueOf(), c.mw.tonight.end.valueOf());
+  c.kp = kpStats();
+  const light = Astro.moonLight(new Date(now));
+  c.moon = { light, d: d0, full: Astro.nextPhase(new Date(now), 0.5), newm: Astro.nextPhase(new Date(now), 0) };
+  return c;
+}
+
+function tilesHtml(days) {
+  if (!state.weather) return '';
+  const c = conditions(days), tz = state.tz, now = Date.now();
+  let h = '';
+  /* Licht */
+  {
+    const lc = c.light.lc, share = lc && lc.share != null ? lc.share : null;
+    const bar = share == null ? '' : '<div class="scale soft-hard"><i style="left:' + Math.round((1 - share) * 100) + '%"></i></div><div class="scale-lbl"><span>weich</span><span>hart</span></div>';
+    const txt = c.light.now ? (lc.text || '') : 'Jetzt Nacht. ' + (c.light.rise ? 'Hell ab ' + TZ.time(c.light.rise, tz) + ', ' : '') + 'mittags eher ' + (lc ? lc.label.toLowerCase() : '–') + '.';
+    h += wtile('light', 'lightSoft', 'Licht', c.light.now ? lc.label : 'Nacht', bar, esc(txt));
+  }
+  /* Wolken */
+  {
+    const k = c.cloud;
+    const rows = [['Tief', k.low, 'var(--gray)'], ['Mittel', k.mid, 'var(--teal)'], ['Hoch', k.high, 'var(--blue)']]
+      .map(r => '<div class="mini-bar"><span>' + r[0] + '</span>' + capsule(r[1] || 0, r[2]) + '</div>').join('');
+    const txt = k.total == null ? '' : k.total < 15 ? 'Klarer Himmel' : k.low > 60 ? 'Vor allem tiefe Wolken' :
+      Math.max(k.mid, k.high) > k.low ? 'Höhere Wolken: fangen Farben ein' : 'Aufgelockert bewölkt';
+    h += wtile('cloud', 'cloud', 'Wolken', k.total == null ? '–' : pct(k.total), rows, esc(txt));
+  }
+  /* Fernsicht & Dunst */
+  {
+    const v = c.vis, hz = v.haze;
+    let txt = hz ? hz.text : 'Aerosol-Daten werden geladen';
+    if (v.dust != null && v.dust > 40) txt = 'Saharastaub in der Luft: tiefe Orangetöne möglich';
+    h += wtile('vis', 'eye', 'Fernsicht', v.vis == null ? '–' : fmtKm(v.vis), capsule((v.vis || 0) / 200, 'var(--teal)') + (hz ? '<div class="wt-sub">' + esc(hz.label) + '</div>' : ''), esc(txt));
+  }
+  /* Nebel & Tau */
+  {
+    const f = c.fog;
+    const p = f.p == null ? null : Math.round(f.p * 100);
+    let txt = p == null ? 'Keine Daten' : f.when + ': ' + (p >= 60 ? 'gute Chance auf Nebelstimmung' : p >= 30 ? 'Nebel oder Dunst möglich' : 'kaum Nebel');
+    if (f.dew != null && f.dew <= 2) txt += '. Objektiv kann nachts beschlagen';
+    h += wtile('fog', 'fog', 'Nebel', p == null ? '–' : p + ' %', p == null ? '' : capsule(p, 'var(--gray)'), esc(txt));
+  }
+  /* Wind */
+  {
+    const k = c.wind, g = k.g || 0;
+    const arrow = k.dir == null ? '' : '<span class="windarrow" style="transform:rotate(' + Math.round(k.dir + 180) + 'deg)">' + ic('navArrow') + '</span>';
+    const txt = g < 12 ? 'Fast windstill: ideal für Spiegelungen' : g < 30 ? 'Für Stativ und Drohne unkritisch' : g < 45 ? 'Stativ beschweren, Drohne mit Vorsicht' : 'Sturmböen: Drohne am Boden lassen';
+    h += wtile('wind', 'wind', 'Wind', k.v == null ? '–' : Math.round(k.v) + '<small> km/h</small>' + arrow,
+      '<div class="wt-sub">Böen bis ' + Math.round(g) + ' km/h' + (k.dir != null ? ' · aus ' + Astro.compassName(k.dir) : '') + '</div>', esc(txt));
+  }
+  /* Milchstraße */
+  {
+    const mw = c.mw, t = mw.tonight;
+    let val, txt;
+    if (t) {
+      val = TZ.time(t.start, tz) + '–' + TZ.time(t.end, tz);
+      txt = 'Zentrum bis ' + Math.round(t.peak.altitude) + '° hoch im ' + Astro.compassName(t.peak.azimuth) + (t.moon > 0.3 ? ', Mond stört' : '') + (mw.clouds != null && mw.clouds > 60 ? ', aber bewölkt' : '');
+    } else {
+      val = 'Nicht sichtbar';
+      txt = mw.next ? 'Zentrum wieder ab ' + TZ.dateDay(mw.next.start, tz) + ' (' + TZ.time(mw.next.start, tz) + ')' : 'Das Zentrum steht hier zu tief';
+    }
+    h += wtile('milky', 'galaxy', 'Milchstraße', t ? '<span class="sm">' + val + '</span>' : '<span class="sm">' + val + '</span>', '', esc(txt));
+  }
+  /* Polarlicht */
+  {
+    const k = c.kp;
+    if (!k) h += wtile('aurora', 'aurora', 'Polarlicht', '–', '', 'Weltraumwetter wird geladen');
+    else {
+      const chance = k.next72 >= k.need;
+      const vis = '<div class="scale kp"><u style="left:' + Math.round(k.need / 9 * 100) + '%"></u><i style="left:' + Math.round(Math.min(9, k.next72) / 9 * 100) + '%"></i></div><div class="scale-lbl"><span>Kp 0</span><span>hier ab ' + k.need + '</span><span>9</span></div>';
+      const txt = chance ? 'Chance! Bis Kp ' + k.next72.toFixed(1).replace('.', ',') + ' in 3 Tagen erwartet' : 'Ruhig. Erwartet bis Kp ' + k.next72.toFixed(1).replace('.', ',') + ' in 3 Tagen';
+      h += wtile('aurora', 'aurora', 'Polarlicht', 'Kp ' + (k.now == null ? '–' : k.now.toFixed(1).replace('.', ',')), vis, esc(txt));
+    }
+  }
+  /* Mond */
+  {
+    const m = c.moon, d = m.d, L = m.light;
+    let txt = Astro.phaseName(L.phase);
+    const rise = d.moon.rise && d.moon.rise.valueOf() > now ? d.moon.rise : null, set = d.moon.set && d.moon.set.valueOf() > now ? d.moon.set : null;
+    const ev = [rise && ['Aufgang', rise], set && ['Untergang', set]].filter(Boolean).sort((a, b) => a[1] - b[1])[0];
+    if (ev) txt += ' · ' + ev[0] + ' ' + TZ.time(ev[1], tz);
+    else if (m.full) txt += ' · Vollmond ' + TZ.dateDay(m.full, tz);
+    h += wtile('moon', 'moon', 'Mond', Math.round(L.fraction * 100) + ' %', '<div class="wt-moon">' + Icons.moon(L.phase, 40) + '</div>', esc(txt));
+  }
+  return '<h2>' + ic('camera') + 'Licht &amp; Bedingungen</h2><div class="tiles">' + h + '</div>';
+}
+
+/* ---------- 10-Tage-Liste (eine Zeile pro Tag) ---------- */
+function dayRow(d, i, sc) {
+  const ev = (k, at, s) => '<span class="dev ' + k + '">' + (s ? ring(s, 30) : '<span class="ring-ph">' + ic(k === 'rise' ? 'sunrise' : 'sunset') + '</span>') +
+    '<small>' + (at ? TZ.time(at, state.tz) : '—') + '</small></span>';
+  const lbl = esc(dayLabel(i, d)) + ': Aufgang ' + (d.sun.sunrise ? TZ.time(d.sun.sunrise, state.tz) : '–') + (sc.rise ? ' ' + sc.rise.label : '') +
+    ', Untergang ' + (d.sun.sunset ? TZ.time(d.sun.sunset, state.tz) : '–') + (sc.set ? ' ' + sc.set.label : '') + (sc.night ? ', Sterne ' + sc.night.label : '');
+  return '<button class="drow" data-day="' + d.key + '" aria-label="' + lbl + '"><span class="dn">' + esc(i < 2 ? dayLabel(i, d) : TZ.weekday(d.noon, state.tz).slice(0, 2)) +
+    '<small>' + esc(TZ.dateDay(d.noon, state.tz)) + '</small></span>' +
+    ev('rise', d.sun.sunrise, sc.rise) + '<span class="dstrip">' + stripSvg(d, i === 0) +
+    '<span class="dmeta">' + Icons.moon(d.light.phase, 12) + (sc.night ? '<span class="stars">' + ic('sparkles') + sc.night.score + '</span>' : '') + '</span></span>' +
+    ev('set', d.sun.sunset, sc.set) + '</button>';
 }
 
 /* ---------- Vorhersage ---------- */
@@ -287,37 +537,19 @@ function renderForecast() {
         TZ.time(best.d.sun[rise ? 'sunrise' : 'sunset'], state.tz) + '</div>' +
         '<div class="lvl">' + esc(best.sc.label) + '</div>' + ring(best.sc, 64, 'lg') + '</div>';
     }
+    html += hourlyCard(days, scores);
   }
 
-  html += '<h2>' + ic('calendar') + '10-Tage-Vorhersage</h2>';
-  days.forEach((d, i) => {
-    const sc = scores[i];
-    const event = (title, icon, color, time, s) =>
-      '<div class="event" style="--c:' + color + '"><div class="t">' + ic(icon) + title + '</div>' +
-      '<div class="mainline"><span class="time">' + (time ? TZ.time(time, state.tz) : '—') + '</span>' + ring(s, 36) + '</div>' +
-      (s ? '<div class="lvl ' + s.level + '">' + esc(s.label) + '</div><div class="hint">' + esc(s.hints.join(' · ')) + '</div>'
-        : '<div class="hint">' + (state.weather ? '' : 'Wetter fehlt') + '</div>') + '</div>';
-    html += '<article class="card day" role="button" tabindex="0" data-day="' + d.key + '" aria-label="' + esc(dayLabel(i, d)) + ': Details öffnen">' +
-      '<div class="head"><span class="d">' + esc(dayLabel(i, d)) + '</span><span class="m">' + esc(TZ.dateDay(d.noon, state.tz)) +
-      ' · ' + Icons.moon(d.light.phase, 15) + Math.round(d.light.fraction * 100) + ' %</span></div>' +
-      '<div class="events">' + event('Aufgang', 'sunrise', 'var(--orange)', d.sun.sunrise, sc.rise) +
-      event('Untergang', 'sunset', 'var(--red)', d.sun.sunset, sc.set) + '</div>' +
-      stripSvg(d) +
-      '<div class="foot"><span class="stars">' + (sc.night ? ic('sparkles') + 'Sterne ' + sc.night.score : '') + '</span>' +
-      dayFacts(d) + '</div></article>';
-  });
-  html += '<p class="note">Bewertung 0–100: Mittelhohe und hohe Wolken bei freiem Horizont geben die schönsten Farben. Tiefe Wolken, Regen und Dunst senken den Wert. ' +
-    'Die Leiste zeigt die Bewölkung pro Stunde (blau = klar, grau = bedeckt, dunkel = Nacht) und darunter das Regenrisiko.</p>' +
-    '<p class="note version">Lichtplaner v8</p></div>';
+  html += '<h2>' + ic('calendar') + '10-Tage-Vorhersage</h2><div class="list days10">' + days.map((d, i) => dayRow(d, i, scores[i])).join('') + '</div>';
+  if (state.weather) html += '<div class="legend-dots days-legend"><span><i style="--c:' + COL.rise + '"></i>Aufgang</span><span><i style="--c:' + COL.set + '"></i>Untergang</span><span>Leiste: Bewölkung, darunter Regenrisiko</span></div>';
+  html += tilesHtml(days);
+  html += '<p class="note">Ringe 0–100: Mittelhohe und hohe Wolken bei freiem Horizont geben die schönsten Farben. Tiefe Wolken, Regen und starker Dunst senken den Wert. ' +
+    'Antippen zeigt Details zu jedem Tag und jeder Kachel.</p>' +
+    '<p class="note version">Lichtplaner v9 · Daten: Open-Meteo, CAMS, NOAA SWPC, DWD</p></div>';
+  const y = el.scrollTop, hs = el.querySelector('.hscroll'), hx = hs ? hs.scrollLeft : 0;
   el.innerHTML = html;
-}
-
-function dayFacts(d) {
-  const w = state.weather;
-  if (!w) return '';
-  const s = Weather.summary(w, d.start.valueOf() + 6 * HOUR, d.start.valueOf() + 20 * HOUR);
-  return '<span class="stats"><span>' + ic('thermo') + Math.round(s.temp) + '°</span><span>' + ic('wind') + Math.round(s.wind) +
-    ' km/h</span><span>' + ic('drop') + Math.round(s.pop) + ' %</span></span>';
+  el.scrollTop = y;
+  const hs2 = el.querySelector('.hscroll'); if (hs2) hs2.scrollLeft = hx;
 }
 
 /* ---------- Sheet ---------- */
@@ -339,6 +571,7 @@ function openSheet(html) {
 function closeSheet() {
   const sh = $('#sheet');
   if (sh.hidden) return;
+  chartRedraw = null;
   sh.classList.remove('open', 'dragging');
   $('#sheet .panel').style.transform = '';
   clearTimeout(sheetCloseTimer);
@@ -403,7 +636,8 @@ function openDay(key) {
   const w = state.weather;
   let html = sheetNav(TZ.dateLong(d.noon, state.tz), state.name);
 
-  const block = (title, icon, color, time, s) => {
+  const stat = (icon, k, v) => '<div class="stat"><div class="k">' + ic(icon) + k + '</div><div class="v">' + v + '</div></div>';
+  const block = (title, icon, color, time, s, extra) => {
     if (!time) return '';
     let h = '<div class="card"><div class="section-head">' + tile(icon, color) +
       '<div class="tt"><b>' + title + '</b><small>Richtung ' + azText(time, 'sun') + '</small></div>' +
@@ -420,11 +654,22 @@ function openDay(key) {
       '<div class="stat"><div class="k">' + ic('eye') + 'Sicht</div><div class="v">' + (s.s.vis / 1000).toFixed(1).replace('.', ',') + ' <small>km</small></div></div>' +
       '<div class="stat"><div class="k">' + ic('wind') + 'Wind</div><div class="v">' + Math.round(s.s.wind) + ' <small>km/h · Böen ' + Math.round(s.s.gust) + '</small></div></div>' +
       '<div class="stat"><div class="k">' + ic('thermo') + 'Temperatur</div><div class="v">' + Math.round(s.s.temp) + '° <small>' + Math.round(s.s.hum) + ' % Feuchte</small></div></div>' +
-      '</div></div>';
+      (extra || '') + '</div></div>';
     return h;
   };
-  html += '<h2>Morgens</h2>' + block('Sonnenaufgang', 'sunrise', 'var(--orange)', d.sun.sunrise, sc.rise);
-  html += '<h2>Abends</h2>' + block('Sonnenuntergang', 'sunset', 'var(--red)', d.sun.sunset, sc.set);
+  /* Zusätzlich: Nebel und Dunst am Morgen, Dunst und Lichtcharakter am Abend */
+  const hazeStat = s => { const hz = s && Weather.haze(s.aod); return stat('sparkles', 'Dunst', hz ? esc(hz.label) + (s.dust > 40 ? ' <small>Saharastaub</small>' : '') : '– <small>nur 5 Tage</small>'); };
+  let mx = '', ex = '';
+  if (w && d.sun.sunrise && sc.rise) {
+    const sr = d.sun.sunrise.valueOf(), f = Weather.fogChance(w, sr - 90 * MIN, sr + 60 * MIN);
+    mx = stat('fog', 'Nebel', f ? Math.round(f.p * 100) + ' <small>% Chance</small>' : '–') + hazeStat(sc.rise);
+  }
+  if (w && d.sun.sunset && sc.set) {
+    const lc = Weather.lightCharacter(w, d.sun.sunset.valueOf() - 90 * MIN);
+    ex = hazeStat(sc.set) + stat('lightSoft', 'Licht vorher', lc && lc.key !== 'dark' ? esc(lc.label) : '–');
+  }
+  html += '<h2>Morgens</h2>' + block('Sonnenaufgang', 'sunrise', 'var(--orange)', d.sun.sunrise, sc.rise, mx);
+  html += '<h2>Abends</h2>' + block('Sonnenuntergang', 'sunset', 'var(--red)', d.sun.sunset, sc.set, ex);
   if (w) {
     html += '<h2>Stunde für Stunde</h2><div class="card"><canvas id="hourly" style="height:168px"></canvas>' +
       '<div class="legend-dots"><span><i style="--c:#c8cdd8"></i>Wolken</span><span><i style="--c:#0A84FF"></i>Regenrisiko</span>' +
@@ -433,7 +678,19 @@ function openDay(key) {
   if (sc.night) {
     html += '<h2>Nacht</h2><div class="card"><div class="score-row">' + ring(sc.night, 56, 'lg') +
       '<div class="txt"><div class="lvl ' + sc.night.level + '">Sterne: ' + esc(sc.night.label) + '</div>' +
-      '<div class="hint">Bewölkung ' + Math.round(sc.night.s.total) + ' %, Mond zu ' + Math.round(d.light.fraction * 100) + ' % beleuchtet</div></div></div></div>';
+      '<div class="hint">Bewölkung ' + Math.round(sc.night.s.total) + ' %, Mond zu ' + Math.round(d.light.fraction * 100) + ' % beleuchtet</div></div></div>';
+    /* Milchstraße, Polarlicht und Tau für diese Nacht */
+    const nd = getDay(TZ.addDays(key, 1)), a = d.sun.sunset.valueOf(), b = nd.sun.sunrise ? nd.sun.sunrise.valueOf() : a + 12 * HOUR;
+    const mw = Astro.milkyWayWindow(a, b, state.lat, state.lon);
+    const kps = state.kp ? state.kp.list.filter(r => r.t + 3 * HOUR > a && r.t < b) : [];
+    const kpMax = kps.reduce((m, r) => Math.max(m, r.kp), 0);
+    let dew = null;
+    for (let t = a; t <= b; t += HOUR) { const f = Weather.fogAt(w, t); if (f && (dew == null || f.spread < dew)) dew = f.spread; }
+    html += '<div class="night-rows">' +
+      '<div class="nrow">' + ic('galaxy') + '<span>Milchstraße</span><b>' + (mw ? TZ.time(mw.start, state.tz) + '–' + TZ.time(mw.end, state.tz) : 'nicht sichtbar') + '</b></div>' +
+      (kps.length ? '<div class="nrow">' + ic('aurora') + '<span>Polarlicht</span><b>' + (kpMax >= needKp() ? 'Chance (Kp ' + kpMax.toFixed(1).replace('.', ',') + ')' : 'unwahrscheinlich') + '</b></div>' : '') +
+      (dew != null ? '<div class="nrow">' + ic('drop') + '<span>Objektiv beschlagen</span><b>' + (dew <= 1.5 ? 'wahrscheinlich' : dew <= 3 ? 'möglich' : 'kaum') + '</b></div>' : '') +
+      '</div></div>';
   }
   html += '<button class="btn-primary" id="toSun" data-day="' + key + '">' + ic('sunHorizon') + 'In Sonne &amp; Mond ansehen</button>';
   openSheet(html);
@@ -479,6 +736,284 @@ function drawHourly(canvas, d) {
   };
   mark(d.sun.sunrise, COL.rise);
   mark(d.sun.sunset, COL.set);
+}
+
+/* ---------- Kachel-Details: Verlauf über 48 Stunden und kurze Erklärung ---------- */
+let chartRedraw = null;
+
+/* Liniendiagramm mit Nacht-Schattierung. o: { t0, t1, min, max, ticks, fmt, lines:[{fn, color, fill}], bars:[{t, dur, v, color, alpha}], line:{v, color} } */
+function drawChart(canvas, o) {
+  if (!canvas) return;
+  const th = theme(), tz = state.tz;
+  const { g, w: W, h: H } = fit(canvas);
+  const L = 36, R = 8, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
+  const X = t => L + (t - o.t0) / (o.t1 - o.t0) * pw;
+  const Y = v => T + ph - (Math.max(o.min, Math.min(o.max, v)) - o.min) / (o.max - o.min) * ph;
+  g.clearRect(0, 0, W, H);
+  /* Dämmerung und Nacht schattieren */
+  const step = 20 * MIN;
+  for (let t = o.t0; t < o.t1; t += step) {
+    const a = Astro.sunPosition(new Date(t + step / 2), state.lat, state.lon).altitude;
+    const op = a > 0 ? 0 : a > -6 ? 0.07 : a > -12 ? 0.13 : a > -18 ? 0.19 : 0.25;
+    if (!op) continue;
+    g.fillStyle = (th.dark ? 'rgba(120,130,200,' : 'rgba(40,50,110,') + (th.dark ? op * 0.8 : op) + ')';
+    const x0 = Math.round(X(t)), x1 = Math.round(X(Math.min(o.t1, t + step)));   /* ganze Pixel: keine dunklen Nahtstreifen */
+    g.fillRect(x0, T, x1 - x0, ph);
+  }
+  /* Raster und Achsen */
+  g.font = '11px ' + th.font;
+  g.lineWidth = 1;
+  g.strokeStyle = th.sep;
+  g.fillStyle = th.label3;
+  g.textAlign = 'right'; g.textBaseline = 'middle';
+  o.ticks.forEach(v => {
+    const y = Math.round(Y(v)) + 0.5;
+    g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke();
+    g.fillText(o.fmt ? o.fmt(v) : String(v), L - 6, y);
+  });
+  g.textBaseline = 'top';
+  for (let t = Math.ceil(o.t0 / HOUR) * HOUR; t <= o.t1; t += HOUR) {
+    const hr = TZ.parts(new Date(t), tz).hour;
+    if (hr % (o.t1 - o.t0 > 60 * HOUR ? 12 : 6)) continue;
+    const x = X(t);
+    const lbl = hr === 0 ? TZ.weekday(new Date(t + HOUR), tz).slice(0, 2) : String(hr);
+    g.textAlign = x < L + 10 ? 'left' : x > W - R - 10 ? 'right' : 'center';
+    g.fillStyle = hr === 0 ? th.label2 : th.label3;
+    g.fillText(lbl, x, T + ph + 6);
+    if (hr === 0) { g.strokeStyle = th.sep; g.beginPath(); g.moveTo(Math.round(x) + 0.5, T); g.lineTo(Math.round(x) + 0.5, T + ph); g.stroke(); }
+  }
+  /* Balken (Kp) */
+  (o.bars || []).forEach(b => {
+    const x0 = Math.max(L, X(b.t)), x1 = Math.min(W - R, X(b.t + b.dur));
+    if (x1 <= x0) return;
+    g.globalAlpha = b.alpha == null ? 1 : b.alpha;
+    g.fillStyle = b.color;
+    roundRect(g, x0 + 1, Y(b.v), Math.max(1, x1 - x0 - 2), T + ph - Y(b.v), 3); g.fill();
+    g.globalAlpha = 1;
+  });
+  /* Linien */
+  const pts = (o.lines || []).map(ln => {
+    const p = [];
+    for (let t = o.t0; t <= o.t1; t += step) { const v = ln.fn(t); p.push(v == null || isNaN(v) ? null : [X(t), Y(v)]); }
+    return p;
+  });
+  (o.lines || []).forEach((ln, i) => {
+    const p = pts[i];
+    if (ln.fill) {
+      let seg = [];
+      const flush = () => {
+        if (seg.length > 1) {
+          const grd = g.createLinearGradient(0, T, 0, T + ph);
+          grd.addColorStop(0, ln.color + '55'); grd.addColorStop(1, ln.color + '05');
+          g.fillStyle = grd; g.beginPath(); g.moveTo(seg[0][0], T + ph);
+          seg.forEach(q => g.lineTo(q[0], q[1]));
+          g.lineTo(seg[seg.length - 1][0], T + ph); g.closePath(); g.fill();
+        }
+        seg = [];
+      };
+      p.forEach(q => { if (q) seg.push(q); else flush(); });
+      flush();
+    }
+    g.strokeStyle = ln.color; g.lineWidth = 2.2; g.lineJoin = 'round'; g.lineCap = 'round';
+    if (ln.dash) g.setLineDash(ln.dash);
+    g.beginPath();
+    let pen = false;
+    p.forEach(q => { if (!q) { pen = false; return; } if (pen) g.lineTo(q[0], q[1]); else { g.moveTo(q[0], q[1]); pen = true; } });
+    g.stroke();
+    g.setLineDash([]);
+  });
+  /* Schwelle */
+  if (o.line) {
+    const y = Math.round(Y(o.line.v)) + 0.5;
+    g.strokeStyle = o.line.color; g.lineWidth = 1.5; g.setLineDash([5, 4]);
+    g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke(); g.setLineDash([]);
+  }
+  /* Jetzt */
+  const now = Date.now();
+  if (now > o.t0 && now < o.t1) {
+    const x = Math.round(X(now)) + 0.5;
+    g.strokeStyle = th.label2; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke();
+    (o.lines || []).forEach(ln => {
+      const v = ln.fn(now);
+      if (v == null || isNaN(v)) return;
+      g.fillStyle = ln.color; g.strokeStyle = th.dark ? '#000' : '#fff'; g.lineWidth = 2;
+      g.beginPath(); g.arc(x, Y(v), 4.5, 0, 2 * Math.PI); g.fill(); g.stroke();
+    });
+  }
+}
+
+/* Gerundete Obergrenze und drei Rasterlinien */
+function niceMax(v, unit) { const m = Math.max(unit, Math.ceil(v / unit) * unit); return { max: m, ticks: [0, m / 2, m] }; }
+
+const ABOUT = {
+  light: 'Direktes Sonnenlicht wirft harte, klare Schatten und sorgt für hohen Kontrast: gut für Architektur und grafische Motive. ' +
+    'Ist der Himmel bedeckt, wird das Licht von den Wolken gestreut. Es kommt dann von überall, Schatten verschwinden und Farben wirken satt. ' +
+    'Das ist ideal für Porträts, Wald, Wasserfälle und Details. Das Diagramm zeigt beide Anteile in Watt pro Quadratmeter.',
+  cloud: 'Tiefe Wolken (unter ca. 2 km) verdecken meist den Horizont und schlucken das Licht. Mittelhohe und hohe Wolken ' +
+    '(Altocumulus, Cirrus) werden dagegen noch von der Sonne angestrahlt, wenn sie schon untergegangen ist, und leuchten dann orange und rot. ' +
+    'Die besten Farben gibt es meist bei 30–70 % mittelhohen oder hohen Wolken und freiem Horizont.',
+  vis: 'Die Fernsicht kommt aus dem Wettermodell, der Dunst aus der Aerosol-Vorhersage des europäischen Copernicus-Dienstes (CAMS). ' +
+    'Die optische Dicke (AOD) gibt an, wie stark Staub, Ruß und Feuchtigkeit das Licht schwächen. Etwas Dunst macht Sonnenuntergänge wärmer, ' +
+    'viel Dunst nimmt Kontrast und Fernsicht. Saharastaub färbt den Himmel milchig und die Sonne tief orange.',
+  fog: 'Nebel entsteht, wenn die Luft bis auf ihren Taupunkt abkühlt: in klaren, windstillen Nächten, vor allem in Tälern, ' +
+    'an Flüssen und Seen. Die Chance wird aus dem Abstand zwischen Temperatur und Taupunkt, dem Wind und der Sichtweite geschätzt. ' +
+    'Liegt die Temperatur nachts nahe am Taupunkt, beschlägt auch das Objektiv: Eine Objektivheizung oder ein Handwärmer helfen.',
+  wind: 'Ab etwa 30 km/h fängt ein leichtes Stativ an zu zittern, lange Belichtungen werden unscharf. Viele kleine Drohnen kommen ' +
+    'bei Böen von 35–40 km/h an ihre Grenze. Fast windstille Phasen bei Sonnenauf- und -untergang sind ideal für Spiegelungen auf Seen.',
+  milky: 'Das helle Zentrum der Milchstraße liegt im Sternbild Schütze. In Mitteleuropa steht es von etwa Februar bis Oktober nachts ' +
+    'über dem Horizont, im Sommer am längsten, aber immer tief im Süden. Gezeigt wird die Zeit, in der es astronomisch dunkel ist ' +
+    '(Sonne mehr als 18° unter dem Horizont) und das Zentrum mindestens 10° hoch steht. In Norddeutschland kommt es kaum höher als 8°, dort reichen ein paar Grad über freiem Südhorizont. Ein heller Mond und Lichtverschmutzung stören stark.',
+  aurora: 'Der Kp-Index (0–9) misst, wie stark das Erdmagnetfeld gestört ist. Je höher er ist, desto weiter südlich sind Polarlichter zu sehen. ' +
+    'Die Werte kommen vom Space Weather Prediction Center der NOAA: gemessen und als Vorhersage für 3 Tage in 3-Stunden-Schritten. ' +
+    'Die Kamera sieht Polarlichter oft schon, bevor das Auge sie erkennt. Schau nach Norden, weg von Stadtlicht.',
+  moon: 'Der Mond hellt den Nachthimmel stark auf. Für Sterne und Milchstraße sind die Tage um Neumond am besten. ' +
+    'Ein schmaler Mond kurz nach Sonnenuntergang oder vor Sonnenaufgang ist dagegen ein schönes Motiv, ' +
+    'und ein aufgehender Vollmond in der Blauen Stunde lässt sich gut mit Landschaft kombinieren.'
+};
+
+function openTile(kind) {
+  if (!state.weather) return;
+  const todayKey = TZ.dayKey(new Date(), state.tz);
+  const days = [0, 1, 2].map(i => getDay(TZ.addDays(todayKey, i)));
+  const c = conditions(days), w = state.weather, tz = state.tz, now = Date.now();
+  const t0 = Math.floor((now - 6 * HOUR) / HOUR) * HOUR, t1 = t0 + 48 * HOUR;
+  const val = (k, t) => Weather.at(w, k, t);
+  const fmtN = v => String(Math.round(v * 10) / 10).replace('.', ',');
+  const leg = items => '<div class="legend-dots">' + items.map(i => '<span><i style="--c:' + i[1] + '"></i>' + i[0] + '</span>').join('') + '</div>';
+  const st = (icon, k, v) => '<div class="stat"><div class="k">' + ic(icon) + k + '</div><div class="v">' + v + '</div></div>';
+  let title = '', icon = '', big = '', sent = '', chart = null, legend = '', stats = '';
+
+  if (kind === 'light') {
+    const lc = c.light.lc;
+    title = 'Licht'; icon = 'lightSoft';
+    big = c.light.now ? lc.label : 'Nacht';
+    sent = c.light.now ? (lc.text || '') : 'Gerade ist es dunkel. ' + (lc && lc.text ? 'Mittags: ' + lc.text.charAt(0).toLowerCase() + lc.text.slice(1) + '.' : '');
+    let mx = 0;
+    for (let t = t0; t <= t1; t += HOUR) mx = Math.max(mx, (val('direct_radiation', t) || 0), (val('diffuse_radiation', t) || 0));
+    const nm = niceMax(mx, 100);
+    chart = { t0, t1, min: 0, max: nm.max, ticks: nm.ticks, lines: [
+      { fn: t => val('diffuse_radiation', t), color: '#64D2FF', fill: true },
+      { fn: t => val('direct_radiation', t), color: '#FFD60A', fill: true }] };
+    legend = leg([['Direkte Sonne', '#FFD60A'], ['Gestreutes Licht', '#64D2FF']]) + '<p class="chart-unit">Watt pro m²</p>';
+    /* Nächste Phasen mit weichem bzw. hartem Licht am Tag */
+    const find = key => { if (c.light.now && c.light.lc.key === key) return now; for (let t = Math.ceil(now / HOUR) * HOUR; t < now + 48 * HOUR; t += HOUR) { const x = Weather.lightCharacter(w, t); if (x && x.key === key) return t; } return null; };
+    const soft = find('soft'), hard = find('hard');
+    const when = t => t == null ? 'nicht in 48 h' : t === now ? 'jetzt' : (TZ.dayKey(new Date(t), tz) === todayKey ? 'heute ' : TZ.weekday(new Date(t), tz).slice(0, 2) + ' ') + TZ.time(new Date(t), tz);
+    stats = st('cloud', 'Weiches Licht', when(soft)) + st('sun', 'Hartes Licht', when(hard));
+  } else if (kind === 'cloud') {
+    title = 'Wolken'; icon = 'cloud';
+    const k = c.cloud;
+    big = k.total == null ? '–' : pct(k.total);
+    sent = 'Gerade: tief ' + pct(k.low || 0) + ', mittel ' + pct(k.mid || 0) + ', hoch ' + pct(k.high || 0) + '.';
+    chart = { t0, t1, min: 0, max: 100, ticks: [0, 50, 100], fmt: v => v + ' %', lines: [
+      { fn: t => val('cloud_cover_high', t), color: '#0A84FF' },
+      { fn: t => val('cloud_cover_mid', t), color: '#40C8E0' },
+      { fn: t => val('cloud_cover_low', t), color: '#8E8E93', fill: true }] };
+    legend = leg([['Tief', '#8E8E93'], ['Mittel', '#40C8E0'], ['Hoch', '#0A84FF']]);
+  } else if (kind === 'vis') {
+    title = 'Fernsicht & Dunst'; icon = 'eye';
+    const v = c.vis;
+    big = v.vis == null ? '–' : fmtKm(v.vis);
+    sent = v.haze ? v.haze.text + '.' : 'Aerosol-Daten sind noch nicht da.';
+    if (v.dust != null && v.dust > 40) sent += ' Gerade ist Saharastaub in der Luft.';
+    chart = { t0, t1, min: 0, max: 30, ticks: [0, 15, 30], fmt: v => v + ' km', lines: [
+      { fn: t => { const x = val('visibility', t); return x == null ? null : x / 1000; }, color: '#30B0C7', fill: true }] };
+    legend = leg([['Sichtweite', '#30B0C7']]);
+    if (state.air) {
+      let amax = 0, dmax = 0, dmaxT = null;
+      for (let t = now; t < now + 48 * HOUR; t += HOUR) {
+        amax = Math.max(amax, Weather.at(state.air, 'aod', t) || 0);
+        const du = Weather.at(state.air, 'dust', t) || 0;
+        if (du > dmax) { dmax = du; dmaxT = t; }
+      }
+      stats = st('sparkles', 'Aerosole jetzt', v.aod == null ? '–' : fmtN(v.aod) + ' <small>AOD</small>') +
+        st('sparkles', 'Max. 48 h', fmtN(amax) + ' <small>' + esc(Weather.haze(amax).label) + '</small>') +
+        st('globe', 'Saharastaub', dmax > 40 ? Math.round(dmax) + ' <small>µg/m³ · ' + TZ.weekday(new Date(dmaxT), tz).slice(0, 2) + '</small>' : 'kaum');
+    }
+  } else if (kind === 'fog') {
+    title = 'Nebel & Tau'; icon = 'fog';
+    const f = c.fog;
+    big = f.p == null ? '–' : Math.round(f.p * 100) + ' %';
+    sent = f.p == null ? 'Keine Daten.' : f.when + ' rund um den Sonnenaufgang: ' + (f.p >= 0.6 ? 'gute Chance auf Nebel.' : f.p >= 0.3 ? 'Nebel oder Dunst möglich.' : 'eher kein Nebel.');
+    chart = { t0, t1, min: 0, max: 100, ticks: [0, 50, 100], fmt: v => v + ' %', lines: [
+      { fn: t => { const x = Weather.fogAt(w, t); return x ? x.p * 100 : null; }, color: '#AEAEB2', fill: true }] };
+    legend = leg([['Nebelchance', '#AEAEB2']]);
+    const fs = Weather.fogAt(w, now);
+    if (fs) stats = st('thermo', 'Taupunkt-Abstand', fmtN(fs.spread) + ' <small>°C</small>') +
+      st('drop', 'Objektiv nachts', f.dew == null ? '–' : f.dew <= 1.5 ? 'beschlägt' : f.dew <= 3 ? 'evtl. feucht' : 'trocken');
+  } else if (kind === 'wind') {
+    title = 'Wind'; icon = 'wind';
+    const k = c.wind;
+    big = k.v == null ? '–' : Math.round(k.v) + ' km/h';
+    sent = 'Böen bis ' + Math.round(k.g || 0) + ' km/h' + (k.dir != null ? ', Wind aus ' + Astro.compassName(k.dir) : '') + '.';
+    let mx = 0;
+    for (let t = t0; t <= t1; t += HOUR) mx = Math.max(mx, val('wind_gusts_10m', t) || 0);
+    const nm = niceMax(Math.max(mx, 30), 20);
+    chart = { t0, t1, min: 0, max: nm.max, ticks: nm.ticks, line: { v: 35, color: '#FF9F0A' }, lines: [
+      { fn: t => val('wind_gusts_10m', t), color: '#BF5AF2', dash: [4, 4] },
+      { fn: t => val('wind_speed_10m', t), color: '#30B0C7', fill: true }] };
+    legend = leg([['Wind', '#30B0C7'], ['Böen', '#BF5AF2'], ['Grenze Drohne (ca.)', '#FF9F0A']]) + '<p class="chart-unit">km/h</p>';
+    /* Ruhigste Stunde rund um Sonnenauf-/untergang in den nächsten 2 Tagen */
+    const calm = [];
+    days.slice(0, 2).forEach(d => [['Aufgang', d.sun.sunrise], ['Untergang', d.sun.sunset]].forEach(([n, at]) => {
+      if (at && at.valueOf() > now) calm.push([n, at, val('wind_gusts_10m', at.valueOf())]);
+    }));
+    stats = calm.slice(0, 2).map(x => st(x[0] === 'Aufgang' ? 'sunrise' : 'sunset', x[0] + ' ' + TZ.time(x[1], tz), x[2] == null ? '–' : 'Böen ' + Math.round(x[2]) + ' <small>km/h</small>')).join('');
+  } else if (kind === 'milky') {
+    title = 'Milchstraße'; icon = 'galaxy';
+    const m = c.mw, n = m.tonight;
+    big = n ? TZ.time(n.start, tz) + '–' + TZ.time(n.end, tz) : 'Nicht sichtbar';
+    sent = n ? 'Das Zentrum steht bis zu ' + Math.round(n.peak.altitude) + '° hoch im ' + Astro.compassName(n.peak.azimuth) + ' (' + TZ.time(new Date(n.peak.t), tz) + ').' +
+      (n.moon > 0.3 ? ' Der Mond hellt den Himmel auf.' : ' Kein störender Mond.') + (m.clouds != null ? ' Bewölkung im Mittel ' + pct(m.clouds) + '.' : '')
+      : m.next ? 'Heute Nacht nicht. Das nächste Mal ab ' + TZ.dateLong(m.next.start, tz) + ', ' + TZ.time(m.next.start, tz) + '.' : 'Von hier aus steigt das Zentrum nie hoch genug über den Horizont.';
+    /* Diagramm: heute Nacht, sonst die nächste Nacht mit sichtbarem Zentrum */
+    const ref = n ? n.start.valueOf() : m.next ? m.next.start.valueOf() : nightSpan(days)[0];
+    const mid = Math.floor((ref - (n ? 6 : 10) * HOUR) / HOUR) * HOUR;
+    const above = v => v < -20 ? null : v;
+    chart = { t0: mid, t1: mid + (n ? 16 : 14) * HOUR, min: -20, max: 90, ticks: [0, 45, 90], fmt: v => v + '°', line: { v: Astro.milkyWayMinAlt(state.lat), color: '#8E8E93' }, lines: [
+      { fn: t => above(Astro.moonPosition(new Date(t), state.lat, state.lon).altitude), color: '#C7C7CC', dash: [4, 4] },
+      { fn: t => above(Astro.galacticCenter(new Date(t), state.lat, state.lon).altitude), color: '#BF5AF2', fill: true }] };
+    legend = leg([['Zentrum der Milchstraße', '#BF5AF2'], ['Mond', '#C7C7CC']]) +
+      '<p class="chart-unit">Höhe über dem Horizont' + (!n && m.next ? ' · Nacht zum ' + esc(TZ.dateDay(m.next.start, tz)) : '') + ' · Linie = nötige Höhe</p>';
+    stats = st('moon', 'Mond', Math.round(c.moon.light.fraction * 100) + ' <small>% beleuchtet</small>') +
+      st('newMoon', 'Neumond', esc(TZ.dateDay(c.moon.newm, tz)));
+  } else if (kind === 'aurora') {
+    title = 'Polarlicht'; icon = 'aurora';
+    const k = c.kp;
+    if (!k) { big = '–'; sent = 'Die Daten der NOAA sind gerade nicht erreichbar.'; }
+    else {
+      big = 'Kp ' + (k.now == null ? '–' : fmtN(k.now));
+      sent = 'Hier braucht es etwa Kp ' + k.need + ', damit Polarlicht am Nordhorizont auf Fotos erscheint. ' +
+        (k.next72 >= k.need ? 'In den nächsten 3 Tagen werden bis zu Kp ' + fmtN(k.next72) + ' erwartet: Es lohnt sich, nachts nach Norden zu schauen.' : 'Erwartet werden höchstens Kp ' + fmtN(k.next72) + ': wohl kein Polarlicht.');
+      const a = now - 24 * HOUR, b = now + 72 * HOUR;
+      const col = v => v >= 7 ? '#FF453A' : v >= 5 ? '#FF9F0A' : v >= 4 ? '#FFD60A' : '#30D158';
+      chart = { t0: a, t1: b, min: 0, max: 9, ticks: [0, 3, 6, 9], line: { v: k.need, color: '#FF453A' },
+        bars: state.kp.list.filter(r => r.t + 3 * HOUR > a && r.t < b).map(r => ({ t: r.t, dur: 3 * HOUR, v: Math.max(0.15, r.kp), color: col(r.kp), alpha: r.kind === 'observed' ? 1 : r.kind === 'estimated' ? 0.75 : 0.5 })) };
+      legend = leg([['ruhig', '#30D158'], ['aktiv', '#FFD60A'], ['Sturm', '#FF9F0A'], ['stark', '#FF453A']]) + '<p class="chart-unit">Kräftig = gemessen, blass = Vorhersage · Linie = nötig hier</p>';
+      stats = st('aurora', 'Max. 24 h', 'Kp ' + fmtN(k.next24)) + st('aurora', 'Max. 3 Tage', 'Kp ' + fmtN(k.next72)) + st('globe', 'Geomag. Breite', Math.round(Math.abs(Astro.geomagLat(state.lat, state.lon))) + '°');
+    }
+  } else if (kind === 'moon') {
+    title = 'Mond'; icon = 'moon';
+    const m = c.moon, L = m.light, d = m.d;
+    big = Math.round(L.fraction * 100) + ' %';
+    sent = Astro.phaseName(L.phase) + '.';
+    stats = st('moonrise', 'Aufgang', TZ.time(d.moon.rise, tz)) + st('moonset', 'Untergang', TZ.time(d.moon.set, tz)) +
+      st('fullMoon', 'Vollmond', esc(TZ.dateDay(m.full, tz))) + st('newMoon', 'Neumond', esc(TZ.dateDay(m.newm, tz)));
+  } else return;
+
+  let html = sheetNav(title, state.name) +
+    '<div class="card tile-detail"><div class="td-head">' + ic(icon) + '<div><div class="td-big">' + big + '</div><p>' + esc(sent) + '</p></div>' +
+    (kind === 'moon' ? '<div class="td-moon">' + Icons.moon(c.moon.light.phase, 72) + '</div>' : '') + '</div>' +
+    (chart ? '<canvas class="dchart" id="tileChart" role="img" aria-label="Verlauf ' + esc(title) + '"></canvas>' + legend : '') + '</div>';
+  if (stats) html += '<div class="stats-grid tile-stats">' + stats + '</div>';
+  if (kind === 'moon') html += '<button class="btn-primary" id="tileToSun">' + ic('sunHorizon') + 'Mondbahn in Sonne &amp; Mond</button>';
+  html += '<h2>Über ' + esc(title) + '</h2><div class="card about"><p>' + ABOUT[kind] + '</p></div>';
+  openSheet(html);
+  if (chart) {
+    chartRedraw = () => drawChart($('#tileChart'), chart);
+    chartRedraw();
+  }
 }
 
 /* ---------- Sonne & Mond ---------- */
@@ -1139,8 +1674,11 @@ document.addEventListener('click', e => {
   if (tb) { showTab(tb.dataset.tab); return; }
   if (t.closest('#placeBtn')) { openPlaceSheet(); return; }
   if (t.closest('#refreshBtn')) { loadWeather(true); return; }
-  const card = t.closest('.day[data-day], .hero[data-day]');
+  const card = t.closest('.drow[data-day], .hero[data-day]');
   if (card) { openDay(card.dataset.day); return; }
+  const wt = t.closest('.wtile[data-tile]');
+  if (wt) { openTile(wt.dataset.tile); return; }
+  if (t.closest('#tileToSun')) { closeSheet(); showTab('sun'); return; }
   const toSun = t.closest('#toSun');
   if (toSun) {
     state.dayKey = toSun.dataset.day; state.userTime = true;
@@ -1184,10 +1722,11 @@ window.addEventListener('online', () => { if (!state.weather || state.weatherErr
 let resizeRaf = 0;
 window.addEventListener('resize', () => {
   cancelAnimationFrame(resizeRaf);
-  resizeRaf = requestAnimationFrame(() => { if (state.tab === 'sun') updateSunFast(); if (map) map.invalidateSize(); });
+  resizeRaf = requestAnimationFrame(() => { if (state.tab === 'sun') updateSunFast(); if (map) map.invalidateSize(); if (chartRedraw && sheetOpen()) chartRedraw(); });
 });
 darkMQ.addEventListener('change', () => {
   themeCache = null;
+  if (chartRedraw && sheetOpen()) chartRedraw();
   updateSunFast();
   const hc = $('#hourly');
   if (hc && sheetOpen()) { const key = $('#toSun') && $('#toSun').dataset.day; if (key) drawHourly(hc, getDay(key)); }

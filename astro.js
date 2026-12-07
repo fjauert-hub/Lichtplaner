@@ -148,8 +148,49 @@ const Astro = (() => {
     return [la2 / rad, lo2 / rad];
   }
 
+  /* Fester Himmelspunkt (Rektaszension/Deklination in Grad), z. B. das Zentrum der Milchstraße */
+  function starPosition(date, lat, lon, raDeg, decDeg) {
+    const lw = rad * -lon, phi = rad * lat, d = toDays(date);
+    const H = siderealTime(d, lw) - raDeg * rad, dec = decDeg * rad;
+    const h = altitudeF(H, phi, dec);
+    return { azimuth: compass(azimuthS(H, phi, dec)), altitude: (h + astroRefraction(h)) / rad };
+  }
+  const GC = [266.417, -29.008];   /* Zentrum der Milchstraße (Sagittarius A*) */
+  const galacticCenter = (date, lat, lon) => starPosition(date, lat, lon, GC[0], GC[1]);
+
+  /* Mindesthöhe des Zentrums: 10°, im Norden (wo es kaum höher steigt) bis 3° unter seiner Höchststand */
+  function milkyWayMinAlt(lat) {
+    const top = 90 - Math.abs(lat - GC[1]);
+    return top < 5 ? Infinity : Math.max(2, Math.min(10, top - 3));
+  }
+  /* Sichtfenster des Milchstraßenzentrums in einer Nacht: astronomisch dunkel und hoch genug */
+  function milkyWayWindow(from, to, lat, lon, stepMin) {
+    const minAlt = milkyWayMinAlt(lat);
+    if (minAlt === Infinity) return null;
+    let start = null, end = null, peak = null, moonSum = 0, n = 0;
+    for (let t = from; t <= to; t += (stepMin || 10) * 60000) {
+      const d = new Date(t);
+      if (sunPosition(d, lat, lon).altitude > -18) continue;
+      const g = galacticCenter(d, lat, lon);
+      if (g.altitude < minAlt) continue;
+      if (start == null) start = t;
+      end = t;
+      if (!peak || g.altitude > peak.altitude) peak = Object.assign({ t }, g);
+      const m = moonPosition(d, lat, lon);
+      moonSum += m.altitude > 0 ? moonLight(d).fraction : 0; n++;
+    }
+    return start == null ? null : { start: new Date(start), end: new Date(end), peak, moon: n ? moonSum / n : 0 };
+  }
+
+  /* Geomagnetische Breite (Dipol-Näherung, Nordpol um 2025 bei 80,8° N / 72,7° W) */
+  function geomagLat(lat, lon) {
+    const pl = 80.8 * rad, pn = -72.7 * rad, la = lat * rad, lo = lon * rad;
+    return Math.asin(Math.sin(la) * Math.sin(pl) + Math.cos(la) * Math.cos(pl) * Math.cos(lo - pn)) / rad;
+  }
+
   const dirs = ['N', 'NNO', 'NO', 'ONO', 'O', 'OSO', 'SO', 'SSO', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
   const compassName = az => dirs[Math.floor(az / 22.5 + 0.5) % 16];
 
-  return { sunPosition, sunTimes, moonPosition, moonLight, moonTimes, nextPhase, phaseName, destination, compassName };
+  return { sunPosition, sunTimes, moonPosition, moonLight, moonTimes, nextPhase, phaseName, destination, compassName,
+    starPosition, galacticCenter, milkyWayWindow, milkyWayMinAlt, geomagLat };
 })();
