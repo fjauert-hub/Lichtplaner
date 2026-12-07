@@ -293,7 +293,9 @@ h2 .ic { font-size: 14px; }
 .compass-card { padding: 10px; }
 #compass { height: 270px; }
 canvas { width: 100%; display: block; }
-#graph { height: 170px; touch-action: none; border-radius: 10px; cursor: ew-resize; }
+#graph { height: 170px; touch-action: pan-y; border-radius: 10px; cursor: ew-resize; }
+#graph:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
+.note.version { text-align: center; font-size: 12px; margin-top: 4px; }
 .pos-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .pos { background: var(--bg2); border-radius: var(--radius); padding: 12px 14px; }
 .pos .k { font-size: 13px; font-weight: 600; color: var(--label2); display: flex; align-items: center; gap: 6px; }

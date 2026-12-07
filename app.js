@@ -307,7 +307,8 @@ function renderForecast() {
       dayFacts(d) + '</div></article>';
   });
   html += '<p class="note">Bewertung 0–100: Mittelhohe und hohe Wolken bei freiem Horizont geben die schönsten Farben. Tiefe Wolken, Regen und Dunst senken den Wert. ' +
-    'Die Leiste zeigt die Bewölkung pro Stunde (blau = klar, grau = bedeckt, dunkel = Nacht) und darunter das Regenrisiko.</p></div>';
+    'Die Leiste zeigt die Bewölkung pro Stunde (blau = klar, grau = bedeckt, dunkel = Nacht) und darunter das Regenrisiko.</p>' +
+    '<p class="note version">Lichtplaner v8</p></div>';
   el.innerHTML = html;
 }
 
@@ -371,6 +372,28 @@ const sheetOpen = () => !$('#sheet').hidden && $('#sheet').classList.contains('o
   };
   panel.addEventListener('pointerup', end);
   panel.addEventListener('pointercancel', end);
+  let ty = null, tdy = 0, tt = 0, live = false;
+  panel.addEventListener('touchstart', e => {
+    ty = null;
+    if (e.touches.length > 1 || e.target.closest('.sheet-nav') || panel.scrollTop > 0 || e.target.closest('input, textarea, select')) return;
+    ty = e.touches[0].clientY; tdy = 0; tt = performance.now(); live = false;
+  }, { passive: true });
+  panel.addEventListener('touchmove', e => {
+    if (ty == null) return;
+    tdy = e.touches[0].clientY - ty;
+    if (!live) { if (tdy < -4 || panel.scrollTop > 0) { ty = null; return; } if (tdy < 8) return; live = true; sh.classList.add('dragging'); }
+    e.preventDefault();
+    panel.style.transform = 'translateY(' + Math.max(0, tdy - 8) + 'px)';
+  }, { passive: false });
+  const tend = () => {
+    if (ty == null) return; ty = null;
+    if (!live) return;
+    sh.classList.remove('dragging');
+    const v = tdy / Math.max(1, performance.now() - tt);
+    if (tdy > 130 || (tdy > 50 && v > 0.6)) closeSheet(); else panel.style.transform = '';
+  };
+  panel.addEventListener('touchend', tend);
+  panel.addEventListener('touchcancel', tend);
 })();
 
 /* ---------- Tages-Detail ---------- */
@@ -464,7 +487,7 @@ function buildSunSkeleton() {
     '<div class="large-title"><h1 id="sunHead"></h1><p id="sunSub"></p></div>' +
     '<div class="pos-grid" id="nowBoxes"></div>' +
     '<h2>Kompass</h2><div class="card compass-card"><canvas id="compass" aria-label="Kompass mit Sonnen- und Mondrichtung" role="img"></canvas></div>' +
-    '<h2>Tagesverlauf</h2><div class="card"><canvas id="graph" aria-label="Höhe von Sonne und Mond im Tagesverlauf. Ziehen setzt die Uhrzeit." role="slider"></canvas>' +
+    '<h2>Tagesverlauf</h2><div class="card"><canvas id="graph" aria-label="Höhe von Sonne und Mond im Tagesverlauf. Ziehen setzt die Uhrzeit." role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="1440"></canvas>' +
     '<div class="legend-dots"><span><i style="--c:' + COL.sun + '"></i>Sonne</span><span><i style="--c:#c7c7cc"></i>Mond</span><span>Ziehen setzt die Uhrzeit</span></div></div>' +
     '<h2>Sonne</h2><div class="list" id="sunTimes"></div>' +
     '<h2>Mond</h2><div class="list" id="moonCard"></div>' +
@@ -476,11 +499,34 @@ function buildSunSkeleton() {
     state.userTime = true;
     onTimeChange();
   };
-  let dragging = false;
-  g.addEventListener('pointerdown', e => { dragging = true; g.setPointerCapture(e.pointerId); setFrom(e); });
-  g.addEventListener('pointermove', e => { if (dragging) setFrom(e); });
-  g.addEventListener('pointerup', () => { dragging = false; });
-  g.addEventListener('pointercancel', () => { dragging = false; });
+  /* Maus: sofort ziehen. Finger: erst bei waagerechter Bewegung (senkrecht scrollt die Seite) oder beim Tippen */
+  let drag = null;
+  g.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, live: e.pointerType !== 'touch' };
+    if (drag.live) { g.setPointerCapture(e.pointerId); setFrom(e); }
+  });
+  g.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.live) {
+      const dx = Math.abs(e.clientX - drag.x0), dy = Math.abs(e.clientY - drag.y0);
+      if (dy > 8 && dy > dx) { drag = null; return; }
+      if (dx < 6) return;
+      drag.live = true;
+      try { g.setPointerCapture(e.pointerId); } catch (err) { /* schon losgelassen */ }
+    }
+    setFrom(e);
+  });
+  g.addEventListener('pointerup', e => { if (drag && !drag.live && e.pointerId === drag.id) setFrom(e); drag = null; });
+  g.addEventListener('pointercancel', () => { drag = null; });
+  g.addEventListener('keydown', e => {
+    const step = e.shiftKey ? 60 : 5;
+    const k = { ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step, PageDown: -60, PageUp: 60 }[e.key];
+    let m = k != null ? state.minutes + k : e.key === 'Home' ? 0 : e.key === 'End' ? 1440 : null;
+    if (m == null) return;
+    e.preventDefault();
+    state.minutes = Math.max(0, Math.min(1440, m)); state.userTime = true; onTimeChange();
+  });
 }
 
 function posBox(icon, color, title, pos) {
@@ -498,6 +544,8 @@ function updateSunFast() {
   $('#nowBoxes').innerHTML = posBox('sun', 'var(--orange)', 'Sonne', sun) + posBox('moon', 'var(--indigo)', 'Mond', moon);
   drawCompass($('#compass'), sun, moon);
   drawGraph($('#graph'), sun, moon);
+  $('#graph').setAttribute('aria-valuenow', state.minutes);
+  $('#graph').setAttribute('aria-valuetext', $('#clock').textContent + ' Uhr');
   const mc = $('#moonCanvas');
   if (mc) drawMoon(mc, light.phase);
   const mt = $('#moonTitle');
@@ -733,7 +781,10 @@ function initMap() {
   tiles[state.mapKind].addTo(map);
   rayLayer = L.layerGroup().addTo(map);
   spotLayer = L.layerGroup().addTo(map);
-  map.on('click', e => setLocation(e.latlng.lat, e.latlng.lng));
+  /* Einfach tippen setzt den Ort; Doppeltippen zoomt nur (Leaflet meldet vorher zwei einzelne Klicks) */
+  let tapTimer = null;
+  map.on('click', e => { clearTimeout(tapTimer); tapTimer = setTimeout(() => setLocation(e.latlng.lat, e.latlng.lng), 260); });
+  map.on('dblclick zoomstart movestart', () => clearTimeout(tapTimer));
   map.on('zoomend moveend', updateRays);
 
   const tab = $('#tab-map');
@@ -854,27 +905,29 @@ function parseTimes(ext, count) {
   return times.slice(-count);
 }
 
-async function loadRadarCaps() {
-  if (radar.caps) return radar.caps;
-  const out = { rain: null, cloud: null };
-  try {
-    const r = await fetch(DWD_WMS + '?service=WMS&version=1.3.0&request=GetCapabilities');
-    const xml = new DOMParser().parseFromString(await r.text(), 'text/xml');
-    const layers = Array.from(xml.getElementsByTagName('Layer')).map(el => {
-      const kids = Array.from(el.children);
-      const nameEl = kids.find(c => c.localName === 'Name');
-      if (!nameEl) return null;
-      const dim = kids.find(c => (c.localName === 'Dimension' || c.localName === 'Extent') && (c.getAttribute('name') || '').toLowerCase() === 'time');
-      return { name: nameEl.textContent.trim(), time: dim ? dim.textContent.trim() : null };
-    }).filter(Boolean);
-    const pick = res => { for (const re of res) { const f = layers.find(l => re.test(l.name)); if (f) return f; } return null; };
-    out.rain = pick([/^(dwd:)?Niederschlagsradar$/i, /^(dwd:)?RX-Produkt$/i, /^(dwd:)?WX-Produkt$/i]);
-    out.cloud = pick([/SAT_WELT_KOMPOSIT/i, /^(dwd:)?Satellit/i]);
-  } catch (e) { /* Abfrage blockiert: Standardnamen probieren */ }
-  out.rain = out.rain || { name: 'dwd:Niederschlagsradar', time: null };
-  out.cloud = out.cloud || { name: 'dwd:SAT_WELT_KOMPOSIT', time: null };
-  radar.caps = out;
-  return out;
+/* Zeitpunkte je Ebene über den kleinen Ebenen-Dienst laden (die Gesamtliste ist rund 1 MB groß und braucht oft 20 s) */
+const RADAR_LAYERS = {
+  rain: ['Niederschlagsradar', 'RX-Produkt', 'WX-Produkt'],
+  cloud: ['Satellite_meteosat_1km_euat_rgb_day_hrv_and_night_ir108_3h', 'Satellite_worldmosaic_3km_world_ir108_3h']
+};
+async function loadRadarCaps(kind) {
+  const c = radar.caps && radar.caps[kind];
+  if (c && Date.now() - c.at < 5 * MIN) return c;
+  for (const name of RADAR_LAYERS[kind]) {
+    try {
+      const r = await fetch('https://maps.dwd.de/geoserver/dwd/' + name + '/wms?service=WMS&version=1.3.0&request=GetCapabilities');
+      if (!r.ok) continue;
+      const xml = new DOMParser().parseFromString(await r.text(), 'text/xml');
+      const el = Array.from(xml.getElementsByTagName('Layer')).find(l =>
+        Array.from(l.children).some(k => k.localName === 'Name' && k.textContent.trim().replace(/^dwd:/, '') === name));
+      if (!el) continue;
+      const dim = Array.from(el.children).find(k => (k.localName === 'Dimension' || k.localName === 'Extent') && (k.getAttribute('name') || '').toLowerCase() === 'time');
+      const out = { name, time: dim ? dim.textContent.trim() : null, at: Date.now() };
+      radar.caps = Object.assign(radar.caps || {}, { [kind]: out });
+      return out;
+    } catch (e) { /* nächste Ebene probieren */ }
+  }
+  return { name: RADAR_LAYERS[kind][0], time: null, at: 0 };
 }
 
 function setSliderFill(el) {
@@ -902,29 +955,33 @@ async function radarSet(kind) {
   radarStop();
   if (radar.layer) { radar.layer.remove(); radar.layer = null; }
   $$('.radarbar .segmented button').forEach(b => b.classList.toggle('on', b.dataset.k === kind));
-  const caps = await loadRadarCaps();
-  if (!radar.on || radar.kind !== kind) return;
-  const cap = kind === 'rain' ? caps.rain : caps.cloud;
-  radar.frames = parseTimes(cap.time, kind === 'rain' ? 12 : 8);
-  radar.loaded = 0; radar.errors = 0; radar.warned = false;
-  const opts = { layers: cap.name, format: 'image/png', transparent: true, version: '1.3.0', opacity: kind === 'rain' ? 0.8 : 0.65, attribution: '© DWD' };
-  if (radar.frames.length) opts.time = new Date(radar.frames[radar.frames.length - 1]).toISOString().replace('.000Z', 'Z');
-  radar.layer = L.tileLayer.wms(DWD_WMS, opts);
-  radar.layer.on('tileload', () => { radar.loaded++; });
-  radar.layer.on('tileerror', () => {
+  /* Sofort das aktuelle Bild zeigen; die Zeitpunkte zum Abspielen kommen nach */
+  radar.frames = []; radar.loaded = 0; radar.errors = 0; radar.warned = false;
+  const known = radar.caps && radar.caps[kind];
+  const layer = L.tileLayer.wms(DWD_WMS, { layers: known ? known.name : RADAR_LAYERS[kind][0], format: 'image/png', transparent: true, version: '1.3.0',
+    opacity: kind === 'rain' ? 0.8 : 0.65, attribution: '© DWD' });
+  layer.on('tileload', () => { radar.loaded++; });
+  layer.on('tileerror', () => {
     radar.errors++;
     if (radar.errors >= 8 && radar.loaded === 0 && !radar.warned) {
       radar.warned = true;
       toast('Radar nicht erreichbar');
     }
   });
-  radar.layer.addTo(map);
-  const sl = document.querySelector('.radarbar .rs');
+  radar.layer = layer;
+  layer.addTo(map);
+  const sl = document.querySelector('.radarbar .rs'), play = document.querySelector('.radarbar .play');
+  sl.hidden = true; play.hidden = true;
+  document.querySelector('.radarbar .rt').textContent = 'Aktuell';
+  document.querySelector('.radarbar .rl').textContent = kind === 'rain' ? 'Blau = leichter Regen · Gelb/Rot = starker Regen · Quelle: DWD' : 'Satellitenbild, alle 3 Stunden · Quelle: DWD';
+  const cap = await loadRadarCaps(kind);
+  if (!radar.on || radar.kind !== kind || radar.layer !== layer) return;
+  if (cap.name !== layer.wmsParams.layers) layer.setParams({ layers: cap.name });
+  radar.frames = parseTimes(cap.time, kind === 'rain' ? 12 : 8);
   sl.max = Math.max(0, radar.frames.length - 1);
   sl.hidden = radar.frames.length < 2;
-  document.querySelector('.radarbar .play').hidden = radar.frames.length < 2;
+  play.hidden = radar.frames.length < 2;
   radarFrame(Math.max(0, radar.frames.length - 1));
-  document.querySelector('.radarbar .rl').textContent = kind === 'rain' ? 'Blau = leichter Regen · Gelb/Rot = starker Regen · Quelle: DWD' : 'Weiß = Wolken (Satellit) · Quelle: DWD';
 }
 
 function radarToggle() {
@@ -1122,6 +1179,8 @@ $('#dayPrev').onclick = () => { state.dayKey = TZ.addDays(state.dayKey, -1); sta
 $('#dayNext').onclick = () => { state.dayKey = TZ.addDays(state.dayKey, 1); state.userTime = true; onDayChange(); };
 $('#nowBtn').onclick = () => { setToNow(); onDayChange(); };
 
+window.addEventListener('online', () => { if (!state.weather || state.weatherError) loadWeather(true); });
+
 let resizeRaf = 0;
 window.addEventListener('resize', () => {
   cancelAnimationFrame(resizeRaf);
@@ -1141,7 +1200,7 @@ setInterval(() => {
 }, 60000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  if (state.weather && Date.now() - state.weather.fetched > HOUR) loadWeather(true);
+  if (!state.weather || Date.now() - state.weather.fetched > HOUR) loadWeather(!!state.weather);
   if (!state.userTime) { setToNow(); onDayChange(); }
 });
 
