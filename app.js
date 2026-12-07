@@ -545,7 +545,7 @@ function renderForecast() {
   html += tilesHtml(days);
   html += '<p class="note">Ringe 0–100: Mittelhohe und hohe Wolken bei freiem Horizont geben die schönsten Farben. Tiefe Wolken, Regen und starker Dunst senken den Wert. ' +
     'Antippen zeigt Details zu jedem Tag und jeder Kachel.</p>' +
-    '<p class="note version">Lichtplaner v9 · Daten: Open-Meteo, CAMS, NOAA SWPC, DWD</p></div>';
+    '<p class="note version">Lichtplaner v10 · Daten: Open-Meteo, CAMS, NOAA SWPC, DWD</p></div>';
   const y = el.scrollTop, hs = el.querySelector('.hscroll'), hx = hs ? hs.scrollLeft : 0;
   el.innerHTML = html;
   el.scrollTop = y;

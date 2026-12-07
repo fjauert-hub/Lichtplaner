@@ -684,3 +684,7 @@ body.radar-on #tab-map .leaflet-bottom { bottom: calc(var(--tabbar-y) + var(--ta
 .nrow span { flex: 1; color: var(--label2); }
 .nrow b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .tile-stats .stat:last-child:nth-child(odd) { grid-column: span 2; }
+
+/* Sheets mit Suchfeld oben verankern: feste Höhe, damit bei wenigen Treffern nichts nach unten hinter die Tastatur rutscht */
+#sheet .panel:has(input[type="search"]) { min-height: 88dvh; }
+#sheet.modal .panel:has(input[type="search"]), #sheet.modal.tall .panel { min-height: min(860px, calc(100dvh - 48px)); }
