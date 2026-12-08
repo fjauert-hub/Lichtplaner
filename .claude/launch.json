@@ -1,6 +1,15 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "lichtplaner", "url": "http://localhost:8123", "port": 8123 }
+    {
+      "name": "lichtplaner",
+      "url": "http://localhost:8123",
+      "port": 8123
+    },
+    {
+      "name": "rhythmo",
+      "url": "http://localhost:8127",
+      "port": 8127
+    }
   ]
 }
