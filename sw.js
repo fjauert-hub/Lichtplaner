@@ -1,5 +1,5 @@
 /* Offline-Hülle: App-Dateien werden zwischengespeichert, Wetter/Karten kommen immer aus dem Netz. */
-const CACHE = 'lichtplaner-v11';
+const CACHE = 'lichtplaner-v12';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'icons.js', 'astro.js', 'tz.js', 'weather.js', 'manifest.webmanifest',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
