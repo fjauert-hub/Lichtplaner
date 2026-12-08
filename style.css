@@ -519,7 +519,7 @@ body.radar-on #tab-map .leaflet-bottom { bottom: calc(var(--sab) + var(--tabbar)
     --glass-shine: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0) 46%);
   }
 }
-#tabbar, #timebar, #toast, .map-ctrl, .map-legend, .radarbar, body.tab-map .glass-btn {
+#tabbar, #timebar, #toast, .map-ctrl, .map-legend, .radarbar, body.tab-map .glass-btn, #updBar {
   background: var(--glass) !important;
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-edge), var(--glass-shadow) !important;
@@ -688,3 +688,25 @@ body.radar-on #tab-map .leaflet-bottom { bottom: calc(var(--tabbar-y) + var(--ta
 /* Sheets mit Suchfeld oben verankern: feste Höhe, damit bei wenigen Treffern nichts nach unten hinter die Tastatur rutscht */
 #sheet .panel:has(input[type="search"]) { min-height: 88dvh; }
 #sheet.modal .panel:has(input[type="search"]), #sheet.modal.tall .panel { min-height: min(860px, calc(100dvh - 48px)); }
+
+/* Hinweis auf neue Version */
+#updBar {
+  position: fixed; z-index: 4500; left: 50%; top: calc(var(--sat) + 10px); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 9px; height: 46px; padding: 0 7px 0 15px; border-radius: 999px;
+  font-size: 15px; font-weight: 500; color: var(--label); white-space: nowrap; animation: updin 0.45s var(--ease);
+}
+#updBar .ic { font-size: 18px; color: var(--tint); }
+#updBar b { background: var(--tint); color: var(--on-tint); border-radius: 999px; padding: 7px 13px; font-size: 14px; font-weight: 600; }
+@keyframes updin { from { opacity: 0; transform: translate(-50%, -14px); } }
+
+/* Ortsvergleich */
+.cmp .row { min-height: 62px; }
+.cmp-row { width: 100%; text-align: left; }
+.cmp-row.past { opacity: 0.55; }
+.cmp .lbl small { display: block; }
+.cmp .lbl small .ic { font-size: 13px; vertical-align: -0.15em; margin-right: 2px; }
+.cmp-here { font-size: 12px; font-weight: 600; color: var(--label2); background: var(--fill); padding: 1px 7px; border-radius: 999px; vertical-align: 1px; }
+.cmp-best { font-size: 12px; font-weight: 600; color: #8a5a00; background: color-mix(in srgb, var(--yellow) 35%, transparent); padding: 1px 7px; border-radius: 999px; vertical-align: 1px; display: inline-flex; align-items: center; gap: 3px; }
+@media (prefers-color-scheme: dark) { .cmp-best { color: var(--yellow); } }
+.cmp .ring-ph { width: 44px; height: 44px; display: grid; place-items: center; color: var(--label3); flex: none; }
+.spinner.small { width: 20px; height: 20px; border-width: 2px; margin: 0; }

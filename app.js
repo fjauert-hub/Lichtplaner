@@ -537,6 +537,8 @@ function renderForecast() {
         TZ.time(best.d.sun[rise ? 'sunrise' : 'sunset'], state.tz) + '</div>' +
         '<div class="lvl">' + esc(best.sc.label) + '</div>' + ring(best.sc, 64, 'lg') + '</div>';
     }
+    html += '<div class="list"><button class="row" id="cmpBtn">' + tile('map', 'var(--indigo)') + '<span class="lbl">Orte vergleichen<small>' +
+      (state.spots.length ? 'Wo ist das Licht am besten? ' + (cmpPlaces().length) + ' Orte' : 'Sichere Orte, um ihr Licht zu vergleichen') + '</small></span><span class="trail">' + ic('chevRight') + '</span></button></div>';
     html += hourlyCard(days, scores);
   }
 
@@ -545,11 +547,90 @@ function renderForecast() {
   html += tilesHtml(days);
   html += '<p class="note">Ringe 0–100: Mittelhohe und hohe Wolken bei freiem Horizont geben die schönsten Farben. Tiefe Wolken, Regen und starker Dunst senken den Wert. ' +
     'Antippen zeigt Details zu jedem Tag und jeder Kachel.</p>' +
-    '<p class="note version">Lichtplaner v10 · Daten: Open-Meteo, CAMS, NOAA SWPC, DWD</p></div>';
+    '<p class="note version">Lichtplaner v11 · Daten: Open-Meteo, CAMS, NOAA SWPC, DWD</p></div>';
   const y = el.scrollTop, hs = el.querySelector('.hscroll'), hx = hs ? hs.scrollLeft : 0;
   el.innerHTML = html;
   el.scrollTop = y;
   const hs2 = el.querySelector('.hscroll'); if (hs2) hs2.scrollLeft = hx;
+}
+
+/* ---------- Ortsvergleich: wo ist das Licht am besten? ---------- */
+const cmp = { kind: null, day: 0, wx: new Map() };
+const cmpKey = p => p.lat.toFixed(3) + ',' + p.lon.toFixed(3);
+function cmpPlaces() {
+  const list = [{ name: state.name, lat: state.lat, lon: state.lon, here: true }];
+  state.spots.forEach(s => { if (!list.some(p => Math.abs(p.lat - s.lat) < 0.01 && Math.abs(p.lon - s.lon) < 0.01)) list.push(s); });
+  return list;
+}
+function cmpWeather(p) {
+  if (p.here && state.weather) return state.weather;
+  const c = cmp.wx.get(cmpKey(p));
+  return c && c.w ? c.w : null;
+}
+/* Bewertung für einen Ort: gleiche Formel wie in der Vorhersage (ohne Dunstdaten, damit alle Orte gleich behandelt werden) */
+function cmpScore(p, w, dayIdx, kind) {
+  const tz = w.tz || state.tz;
+  const key = TZ.addDays(TZ.dayKey(new Date(), tz), dayIdx);
+  const noon = new Date(TZ.startOfDay(key, tz).valueOf() + 12 * HOUR);
+  const sun = Astro.sunTimes(noon, p.lat, p.lon);
+  if (kind === 'night') {
+    if (!sun.sunset) return null;
+    const t0 = sun.sunset.valueOf() + 90 * MIN, t1 = t0 + 4 * HOUR, mid = new Date((t0 + t1) / 2);
+    return { at: new Date(t0), tz, sc: Weather.nightScore(w, t0, t1, Astro.moonLight(mid).fraction, Astro.moonPosition(mid, p.lat, p.lon).altitude > 0) };
+  }
+  const at = sun[kind === 'rise' ? 'sunrise' : 'sunset'];
+  if (!at) return null;
+  const t = at.valueOf();
+  return { at, tz, sc: kind === 'rise' ? Weather.lightScore(w, t - 25 * MIN, t + 45 * MIN, null) : Weather.lightScore(w, t - 45 * MIN, t + 25 * MIN, null) };
+}
+function cmpDefault() {
+  const d = getDay(TZ.dayKey(new Date(), state.tz)).sun, now = Date.now();
+  if (d.sunrise && now < d.sunrise.valueOf() - 20 * MIN) return { kind: 'rise', day: 0 };
+  if (d.sunset && now < d.sunset.valueOf() - 20 * MIN) return { kind: 'set', day: 0 };
+  return { kind: 'rise', day: 1 };
+}
+function cmpLoad() {
+  cmpPlaces().forEach(p => {
+    if (p.here && state.weather) return;
+    const k = cmpKey(p), c = cmp.wx.get(k);
+    if (c && (c.loading || (c.w && Date.now() - c.w.fetched < 3 * HOUR))) return;
+    cmp.wx.set(k, { loading: true, w: c && c.w });
+    Weather.fetchForecast(p.lat, p.lon)
+      .then(w => { cmp.wx.set(k, { w }); })
+      .catch(() => { cmp.wx.set(k, { err: true, w: c && c.w }); })
+      .then(() => { if ($('#cmpSheet')) $('#sheetBody').innerHTML = compareHtml(); });
+  });
+}
+function compareHtml() {
+  const places = cmpPlaces(), todayKey = TZ.dayKey(new Date(), state.tz);
+  const KIND = { rise: ['Aufgang', 'sunrise'], set: ['Untergang', 'sunset'], night: ['Sterne', 'sparkles'] };
+  let h = sheetNav('Orte vergleichen', places.length + ' Orte') + '<div id="cmpSheet">' +
+    '<div class="segmented">' + Object.keys(KIND).map(k => '<button data-ck="' + k + '" class="' + (cmp.kind === k ? 'on' : '') + '">' + KIND[k][0] + '</button>').join('') + '</div>' +
+    '<div class="segmented">' + [0, 1, 2, 3].map(i => { const d = getDay(TZ.addDays(todayKey, i)); return '<button data-cd="' + i + '" class="' + (cmp.day === i ? 'on' : '') + '">' + esc(i < 2 ? dayLabel(i, d) : TZ.weekday(d.noon, state.tz).slice(0, 2) + ' ' + TZ.dateDay(d.noon, state.tz)) + '</button>'; }).join('') + '</div>';
+  const rows = places.map((p, i) => {
+    const w = cmpWeather(p), c = cmp.wx.get(cmpKey(p));
+    if (!w) return { p, i, wait: !(c && c.err), err: !!(c && c.err) };
+    const r = cmpScore(p, w, cmp.day, cmp.kind);
+    return { p, i, r, score: r && r.sc ? r.sc.score : -1 };
+  });
+  const ready = rows.filter(x => x.r && x.r.sc).sort((a, b) => b.score - a.score);
+  const best = ready.length > 1 && ready[0].score > 0 ? ready[0] : null;
+  h += '<div class="list cmp">' + ready.concat(rows.filter(x => !(x.r && x.r.sc))).map(x => {
+    const name = esc(x.p.name) + (x.p.here ? ' <span class="cmp-here">aktuell</span>' : '') + (x === best ? ' <span class="cmp-best">' + ic('starFill') + 'Bester Ort</span>' : '');
+    if (!x.r || !x.r.sc) return '<div class="row">' + '<span class="ring-ph">' + (x.wait ? '<span class="spinner small"></span>' : ic('info')) + '</span><span class="lbl">' + name + '<small>' + (x.wait ? 'Lade Wetter …' : x.err ? 'Wetter nicht erreichbar' : 'Keine Daten für diesen Tag') + '</small></span></div>';
+    const past = cmp.day === 0 && x.r.at.valueOf() < Date.now() - 20 * MIN;
+    const why = (x.r.sc.hints && x.r.sc.hints[0]) || x.r.sc.label;
+    return '<button class="row cmp-row' + (past ? ' past' : '') + '" data-cgo="' + x.i + '">' + ring(x.r.sc, 44) + '<span class="lbl">' + name +
+      '<small>' + ic(KIND[cmp.kind][1]) + ' ' + (cmp.kind === 'night' ? 'ab ' : '') + TZ.time(x.r.at, x.r.tz) + (past ? ' · vorbei' : '') + ' · ' + esc(why) + '</small></span><span class="trail">' + ic('chevRight') + '</span></button>';
+  }).join('') + '</div>';
+  h += '<p class="note">Antippen wechselt zu diesem Ort. ' + (state.spots.length ? 'Weitere Orte sicherst du über den Ortsnamen oben → „Aktuellen Ort sichern“.' : 'Sichere über den Ortsnamen oben weitere Orte, um sie hier zu vergleichen.') +
+    ' Gleiche Bewertung wie in der Vorhersage, aber ohne Dunstdaten, damit alle Orte gleich behandelt werden.</p></div>';
+  return h;
+}
+function openCompare() {
+  if (!cmp.kind) Object.assign(cmp, cmpDefault());
+  openSheet(compareHtml());
+  cmpLoad();
 }
 
 /* ---------- Sheet ---------- */
@@ -1673,6 +1754,11 @@ document.addEventListener('click', e => {
   const tb = t.closest('#tabbar button');
   if (tb) { showTab(tb.dataset.tab); return; }
   if (t.closest('#placeBtn')) { openPlaceSheet(); return; }
+  if (t.closest('#cmpBtn')) { openCompare(); return; }
+  const ck = t.closest('[data-ck]'), cd = t.closest('[data-cd]');
+  if (ck || cd) { if (ck) cmp.kind = ck.dataset.ck; if (cd) cmp.day = +cd.dataset.cd; $('#sheetBody').innerHTML = compareHtml(); return; }
+  const cg = t.closest('[data-cgo]');
+  if (cg) { const p = cmpPlaces()[+cg.dataset.cgo]; closeSheet(); if (!p.here) setLocation(p.lat, p.lon, p.name, true); return; }
   if (t.closest('#refreshBtn')) { loadWeather(true); return; }
   const card = t.closest('.drow[data-day], .hero[data-day]');
   if (card) { openDay(card.dataset.day); return; }
@@ -1752,3 +1838,21 @@ loadWeather(false);
 if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
   navigator.serviceWorker.register('sw.js').catch(() => { /* ohne Offline-Hülle weiter */ });
 }
+
+/* Neue Version: Sobald der Service Worker eine neue Fassung übernommen hat, einen Hinweis zeigen.
+   Beim Zurückkehren in die App und alle 30 Minuten wird nach Updates geschaut. */
+(function () {
+  if (!('serviceWorker' in navigator) || location.protocol.indexOf('http') !== 0) return;
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had || document.getElementById('updBar')) return;
+    const b = document.createElement('button');
+    b.id = 'updBar'; b.className = 'glass'; b.setAttribute('role', 'status');
+    b.innerHTML = Icons.svg('refresh') + '<span>Neue Version verfügbar</span><b>Neu laden</b>';
+    b.addEventListener('click', () => location.reload());
+    document.body.appendChild(b);
+  });
+  const check = () => navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => { /* offline */ });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  setInterval(check, 30 * 60 * 1000);
+})();
