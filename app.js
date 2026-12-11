@@ -547,7 +547,7 @@ function renderForecast() {
   html += tilesHtml(days);
   html += '<p class="note">Ringe 0–100: Mittelhohe und hohe Wolken bei freiem Horizont geben die schönsten Farben. Tiefe Wolken, Regen und starker Dunst senken den Wert. ' +
     'Antippen zeigt Details zu jedem Tag und jeder Kachel.</p>' +
-    '<p class="note version">Lichtplaner v12 · Daten: Open-Meteo, CAMS, NOAA SWPC, DWD</p></div>';
+    '<p class="note version">Lichtplaner v13 · Daten: Open-Meteo, CAMS, NOAA SWPC, DWD</p></div>';
   const y = el.scrollTop, hs = el.querySelector('.hscroll'), hx = hs ? hs.scrollLeft : 0;
   el.innerHTML = html;
   el.scrollTop = y;
@@ -1370,16 +1370,16 @@ function initMap() {
   if (map) { map.invalidateSize(); updateMap(); return; }
   map = L.map('map', { zoomControl: false, attributionControl: true }).setView([state.lat, state.lon], 12);
   map.attributionControl.setPrefix(false);
-  /* Vektorkarte im Apple-Stil (OpenFreeMap über MapLibre, kostenlos, ohne Schlüssel), hell/dunkel passend zum iPhone.
+  /* Vektorkarte im Apple-Stil (OpenFreeMap über MapLibre, kostenlos, ohne Schlüssel). Immer die helle Karte,
+     auch im Dunkelmodus: Die dunkle Variante war zu schwer lesbar.
      Fällt auf OpenStreetMap-Kacheln zurück, wenn MapLibre nicht lädt (offline, kein WebGL). */
   map.createPane('basePane').style.zIndex = 150;
-  const darkQ = matchMedia('(prefers-color-scheme: dark)');
   tiles.osm = L.layerGroup();
   let gl = null;
   const setBase = () => {
     tiles.osm.clearLayers();
     if (window.L && L.maplibreGL) {
-      gl = L.maplibreGL({ style: OFM + (darkQ.matches ? 'dark' : 'liberty'), pane: 'basePane', interactive: false,
+      gl = L.maplibreGL({ style: OFM + 'liberty', pane: 'basePane', interactive: false,
         attribution: '© OpenFreeMap · © OpenMapTiles · © OpenStreetMap' });
       tiles.osm.addLayer(gl);
     } else {
@@ -1387,7 +1387,6 @@ function initMap() {
     }
   };
   loadMapLibre().then(setBase, setBase);
-  darkQ.addEventListener('change', setBase);
   tiles.sat = L.layerGroup([
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
       { maxZoom: 19, pane: 'basePane', attribution: 'Esri, Maxar, Earthstar Geographics' }),
